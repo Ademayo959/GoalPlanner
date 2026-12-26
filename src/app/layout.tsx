@@ -8,11 +8,14 @@ const geistMono = Geist_Mono({ variable: "--font-geist-mono", subsets: ["latin"]
 export const metadata: Metadata = {
   title: "Goal Helper",
   description: "My goal tracker for the year",
-  appleWebApp: { capable: true, title: "Goals", statusBarStyle: "black-translucent" },
+  appleWebApp: { capable: true, title: "Goals", statusBarStyle: "default" },
 };
 
 export const viewport: Viewport = {
-  themeColor: "#0b0b0f",
+  themeColor: [
+    { media: "(prefers-color-scheme: light)", color: "#faf9f5" },
+    { media: "(prefers-color-scheme: dark)", color: "#1a1918" },
+  ],
   width: "device-width",
   initialScale: 1,
   viewportFit: "cover",

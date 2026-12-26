@@ -3,6 +3,7 @@
 import { useState, useTransition } from "react";
 import { ArrowRight } from "lucide-react";
 import { checkIn } from "@/app/actions/tasks";
+import { MicButton } from "@/components/voice";
 
 export function CheckInForm({ date, initialNote }: { date: string; initialNote: string }) {
   const [note, setNote] = useState(initialNote);
@@ -16,16 +17,23 @@ export function CheckInForm({ date, initialNote }: { date: string; initialNote: 
       }}
       className="space-y-3"
     >
-      <label className="block">
-        <span className="label">How did today go? (optional)</span>
-        <textarea
-          className="input min-h-24"
-          placeholder="Anything worth remembering: what got in the way, what went well…"
-          value={note}
-          onChange={(e) => setNote(e.target.value)}
-        />
-      </label>
-      <button className="btn-primary w-full" disabled={pending}>
+      <div>
+        <div className="mb-1.5 flex items-center justify-between">
+          <span className="label mb-0">How did today go? (optional)</span>
+        </div>
+        <div className="rounded-2xl border border-line bg-surface shadow-card focus-within:border-fg/30">
+          <textarea
+            className="min-h-28 w-full resize-none bg-transparent px-4 pt-3 text-[15px] outline-none placeholder:text-muted"
+            placeholder="What got in the way, what went well, anything worth remembering…"
+            value={note}
+            onChange={(e) => setNote(e.target.value)}
+          />
+          <div className="flex justify-end p-1.5">
+            <MicButton value={note} onChange={setNote} className="h-9 w-9" />
+          </div>
+        </div>
+      </div>
+      <button className="btn-primary w-full py-3" disabled={pending}>
         {pending ? "Saving…" : "Save and plan tomorrow"} <ArrowRight size={16} />
       </button>
     </form>

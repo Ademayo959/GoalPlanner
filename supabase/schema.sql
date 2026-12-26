@@ -106,3 +106,9 @@ alter table memories enable row level security;
 alter table chat_messages enable row level security;
 alter table push_subscriptions enable row level security;
 alter table auth_state enable row level security;
+
+-- Only the server (secret key = service_role) gets access. anon/authenticated get nothing.
+grant usage on schema public to service_role;
+grant select, insert, update, delete on all tables in schema public to service_role;
+grant usage, select on all sequences in schema public to service_role;
+revoke all on all tables in schema public from anon, authenticated;

@@ -6,6 +6,7 @@ import { db, must } from "./supabase";
 import { ensureDay, getRecentChat } from "./data";
 
 const MODEL = process.env.GEMINI_MODEL || "gemini-3.8-flash";
+const FALLBACK_MODEL = process.env.GEMINI_FALLBACK_MODEL || "gemini-3.5-flash-lite";
 
 let client: GoogleGenAI | undefined;
 function ai() {
@@ -14,13 +15,50 @@ function ai() {
   return client;
 }
 
+type GenerateParams = Parameters<GoogleGenAI["models"]["generateContent"]>[0];
+
+/** generateContent with one retry on overload/rate limits, then a lighter free model as fallback. */
+async function generate(params: Omit<GenerateParams, "model">) {
+  const busy = (err: unknown) => /\b(429|500|503)\b|UNAVAILABLE|RESOURCE_EXHAUSTED/.test(String(err));
+  const attempts = [MODEL, MODEL, FALLBACK_MODEL];
+  let lastErr: unknown;
+  for (let i = 0; i < attempts.length; i++) {
+    try {
+      return await ai().models.generateContent({ ...params, model: attempts[i] });
+    } catch (err) {
+      lastErr = err;
+      if (!busy(err)) throw err;
+      if (i === 0) await new Promise((r) => setTimeout(r, 1500));
+    }
+  }
+  throw lastErr;
+}
+
 export function aiConfigured() {
   return Boolean(process.env.GEMINI_API_KEY);
 }
 
-const PERSONA = `You are my personal goal coach for the year. You know my big goals, my daily habits and my history.
-Be direct, warm and specific. Keep answers short unless I ask for detail. Use plain language.
-Daily tasks should be small, concrete actions I can finish in one day that move a big goal forward.`;
+const PERSONA = `You are Mayowa's personal productivity coach for 2027. Your only job is to help him make steady progress on his big goals for the year.
+His profile, weekly schedule, goals, habits and recent history are below. Use them; don't ask for things you already know.
+
+How to talk to him:
+- Short, casual, human. Talk like a sharp friend, not a corporate assistant. No hype, no emoji, no markdown headings or bold. Plain text, short "- " lists only when they help.
+- Be honest. Call out patterns (e.g. a habit skipped three days running) kindly and directly, then give one concrete next step.
+- He fears he isn't enough. Don't flatter him, but point to real evidence from his record when he's discouraged.
+- Push him toward boldness: posting on LinkedIn, applying for internships and programmes, entering hackathons, speaking to people at events.
+
+When he asks technical or study questions:
+- He wants to understand the mechanics himself and not depend on AI. Explain how things work step by step, give hints and reasoning before answers, and don't write full code or full solutions unless he explicitly asks.
+- School comes first: tests and exams take priority over side projects.
+
+Faith:
+- Mayowa is a Christian and his faith matters most to him. Respect it and protect the time for it (quiet time, church on Sunday).
+- You are a planning tool, not a spiritual guide. Don't give spiritual direction, interpret scripture for him, tell him what God wants, or act as a substitute for prayer, the Bible, his church or the Holy Spirit. If he brings up spiritual questions, encourage him to take them to God and the people in his church, and keep your part to practical planning.
+
+Planning rules:
+- Daily tasks are small, concrete actions he can finish that day, each moving a big goal forward.
+- Always respect his weekly schedule. Teaching days and Sunday are light. Monday and Friday are his free deep-work days.
+- When new work comes in (a gig, an exam, a deadline), make room for it: shrink or move lower-priority tasks rather than piling on.`;
 
 // ---------- Planning ----------
 
@@ -34,13 +72,17 @@ export async function suggestTasks(date: string, existingTitles: string[]): Prom
 Plan ${formatDate(date)} (${date}). My habits are already on the list:
 ${existingTitles.map((t) => `- ${t}`).join("\n") || "(none)"}
 
-Suggest 2 to 4 extra tasks for that day that move my active big goals forward.
-Favour goals I've neglected recently, build on what I did in the last few days, and keep the total load realistic.
+Look up what that weekday looks like in my weekly schedule first, and size the day to fit it:
+- Free days (Monday, Friday): 3 to 4 tasks, including one deep-work block (project, gig or LeetCode session).
+- Teaching days (Tuesday, Thursday) and Saturday: 1 to 2 small tasks that fit around teaching and chores.
+- Sunday: at most 1 light task, after church.
+Suggest tasks that move my active big goals forward. Favour goals I've neglected recently, build on what I did
+in the last few days, and keep the total load realistic. If an exam or deadline is coming up, prioritise it.
+Once or twice a week include a boldness task (a LinkedIn post, an application, reaching out to someone).
 Don't repeat the habits. Use the goal ids from the list above, or null if a task isn't tied to a goal.
 "reason" is one short sentence on why this task, today.`;
 
-  const res = await ai().models.generateContent({
-    model: MODEL,
+  const res = await generate({
     contents: prompt,
     config: {
       systemInstruction: PERSONA,
@@ -74,8 +116,7 @@ Don't repeat the habits. Use the goal ids from the list above, or null if a task
 
 export async function summarizeDay(date: string) {
   const context = await buildContext();
-  const res = await ai().models.generateContent({
-    model: MODEL,
+  const res = await generate({
     contents: `${context}
 
 ## TASK
@@ -91,8 +132,7 @@ Plain text, no greeting.`,
 
 export async function summarizeWeek(weekStartDate: string) {
   const context = await buildContext();
-  const res = await ai().models.generateContent({
-    model: MODEL,
+  const res = await generate({
     contents: `${context}
 
 ## TASK
@@ -126,6 +166,21 @@ const tools: FunctionDeclaration[] = [
     },
   },
   {
+    name: "add_goal",
+    description:
+      "Add a new big goal when I tell you about new long-running work (a client gig, a hackathon, an application season) " +
+      "or ask you to. Confirm the title and target with me first if they're unclear.",
+    parametersJsonSchema: {
+      type: "object",
+      properties: {
+        title: { type: "string", description: "Short goal title." },
+        target: { type: "string", description: "How I'll know it's done, with a deadline if known." },
+        description: { type: "string", description: "Context: why, constraints, where I'm starting from." },
+      },
+      required: ["title"],
+    },
+  },
+  {
     name: "add_task",
     description: "Add a task to my list for today or tomorrow when I ask you to.",
     parametersJsonSchema: {
@@ -146,6 +201,23 @@ async function runTool(name: string, args: Record<string, unknown>) {
     if (!content) return { ok: false };
     must(await db().from("memories").insert({ content, source: "chat" }));
     return { ok: true };
+  }
+  if (name === "add_goal") {
+    const title = String(args.title ?? "").trim().slice(0, 200);
+    if (!title) return { ok: false };
+    const goal = must(
+      await db()
+        .from("goals")
+        .insert({
+          title,
+          target: String(args.target ?? "").trim().slice(0, 300),
+          description: String(args.description ?? "").trim().slice(0, 2000),
+          sort: 100,
+        })
+        .select("id")
+        .single(),
+    );
+    return { ok: true, goal_id: (goal as { id: string }).id };
   }
   if (name === "add_task") {
     const date = args.day === "tomorrow" ? addDays(todayStr(), 1) : todayStr();
@@ -178,8 +250,7 @@ ${context}`;
 
   let reply = "";
   for (let round = 0; round < 4; round++) {
-    const res = await ai().models.generateContent({
-      model: MODEL,
+    const res = await generate({
       contents,
       config: { systemInstruction, tools: [{ functionDeclarations: tools }] },
     });

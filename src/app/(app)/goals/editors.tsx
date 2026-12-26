@@ -9,7 +9,7 @@ import type { Goal, Habit } from "@/lib/types";
 
 const STATUS_STYLE: Record<Goal["status"], string> = {
   active: "text-accent",
-  paused: "text-yellow-400",
+  paused: "text-muted",
   done: "text-muted",
 };
 
@@ -30,7 +30,7 @@ export function GoalsEditor({ goals }: { goals: Goal[] }) {
                 <p className="font-medium">{g.title}</p>
                 {g.target && <p className="mt-0.5 text-sm text-muted">Target: {g.target}</p>}
                 {g.description && <p className="mt-1 text-sm text-muted">{g.description}</p>}
-                <p className={`mt-1.5 text-xs font-medium uppercase ${STATUS_STYLE[g.status]}`}>{g.status}</p>
+                <p className={`mt-1.5 text-xs font-medium capitalize ${STATUS_STYLE[g.status]}`}>{g.status}</p>
               </div>
               <button onClick={() => setEditing(g.id)} className="p-1.5 text-muted hover:text-fg" aria-label="Edit goal">
                 <Pencil size={16} />
@@ -162,7 +162,7 @@ function HabitForm({ habit, goals, onDone }: { habit?: Habit; goals: { id: strin
               type="button"
               onClick={() => toggleDay(d)}
               className={`h-9 flex-1 rounded-lg text-xs font-medium ${
-                days.includes(d) ? "bg-accent text-accent-fg" : "bg-surface-2 text-muted"
+                days.includes(d) ? "bg-primary text-primary-fg" : "bg-surface-2 text-muted"
               }`}
             >
               {WEEKDAY_LABELS[d]}
@@ -175,7 +175,7 @@ function HabitForm({ habit, goals, onDone }: { habit?: Habit; goals: { id: strin
       </Field>
       {habit && (
         <label className="flex items-center gap-2 text-sm">
-          <input type="checkbox" name="active" value="on" defaultChecked={habit.active} className="accent-lime-400" />
+          <input type="checkbox" name="active" value="on" defaultChecked={habit.active} className="accent-[var(--accent)]" />
           <input type="hidden" name="active" value="off" />
           Active
         </label>
@@ -221,7 +221,7 @@ function FormButtons({ pending, onCancel, onDelete }: { pending: boolean; onCanc
   return (
     <div className="flex items-center gap-2">
       {onDelete && (
-        <button type="button" onClick={onDelete} className="btn text-red-400 hover:bg-red-400/10" disabled={pending}>
+        <button type="button" onClick={onDelete} className="btn text-danger hover:bg-danger/10" disabled={pending}>
           <Trash2 size={16} /> Delete
         </button>
       )}

@@ -61,7 +61,7 @@ export function MemoryList({ memories }: { memories: MemoryItem[] }) {
           <p className="flex-1 text-sm">{m.content}</p>
           <button
             onClick={() => startTransition(() => deleteMemory(m.id))}
-            className="p-1 text-muted hover:text-red-400"
+            className="p-1 text-muted hover:text-danger"
             aria-label="Delete memory"
           >
             <Trash2 size={16} />

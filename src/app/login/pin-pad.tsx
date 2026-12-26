@@ -37,13 +37,13 @@ export function PinPad() {
         {[0, 1, 2, 3].map((i) => (
           <span
             key={i}
-            className={`h-4 w-4 rounded-full border-2 transition ${
-              i < pin.length ? "border-accent bg-accent" : "border-line"
+            className={`h-3.5 w-3.5 rounded-full transition ${
+              i < pin.length ? "scale-110 bg-fg" : "bg-line"
             }`}
           />
         ))}
       </div>
-      <p className="mb-8 h-5 text-sm text-red-400" aria-live="polite">
+      <p className="mb-8 h-5 text-sm text-danger" aria-live="polite">
         {pending ? <span className="text-muted">Checking…</span> : state.error}
       </p>
       <div className="grid grid-cols-3 gap-4">
@@ -54,7 +54,7 @@ export function PinPad() {
         ))}
         <span />
         <Key onClick={() => press("0")}>0</Key>
-        <Key onClick={() => setPin((p) => p.slice(0, -1))} aria-label="Delete">
+        <Key onClick={() => setPin((p) => p.slice(0, -1))} aria-label="Delete" style={{ border: 0, boxShadow: "none", background: "transparent" }}>
           <Delete size={22} />
         </Key>
       </div>
@@ -67,7 +67,7 @@ function Key(props: React.ButtonHTMLAttributes<HTMLButtonElement>) {
     <button
       type="button"
       {...props}
-      className="flex h-18 w-18 items-center justify-center rounded-full bg-surface-2 text-2xl font-medium transition active:bg-line"
+      className="flex h-[72px] w-[72px] items-center justify-center rounded-full border border-line bg-surface text-2xl font-medium shadow-card transition active:scale-95 active:bg-surface-2"
     />
   );
 }

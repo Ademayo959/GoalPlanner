@@ -9,6 +9,9 @@ export function db() {
   const url = process.env.SUPABASE_URL;
   const key = process.env.SUPABASE_SECRET_KEY;
   if (!url || !key) throw new Error("SUPABASE_URL and SUPABASE_SECRET_KEY must be set");
+  if (key.startsWith("sb_publishable_")) {
+    throw new Error("SUPABASE_SECRET_KEY is the publishable key. Use the secret key (sb_secret_...) from Project Settings > API Keys.");
+  }
   client = createClient(url, key, { auth: { persistSession: false, autoRefreshToken: false } });
   return client;
 }

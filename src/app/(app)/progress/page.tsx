@@ -36,14 +36,20 @@ async function Progress() {
   const last7 = last30.slice(-7);
   const tasks30 = tasks.filter((t) => t.date >= from30);
   const tasksYear = tasks.filter((t) => t.date >= yearStart);
+  const heat = dailyStats(tasksYear, yearStart, `${today.slice(0, 4)}-12-31`).map((d) => ({
+    date: d.date,
+    pct: d.pct,
+    total: d.total,
+    future: d.date > today,
+  }));
 
   const pct = (v: number) => `${Math.round(v * 100)}%`;
 
   return (
     <>
-      <div className="mb-6 grid grid-cols-2 gap-2 sm:grid-cols-4">
-        <Stat label="Current streak" value={`${currentStreak(year)} days`} icon={<Flame size={16} className="text-orange-400" />} />
-        <Stat label="Best streak" value={`${bestStreak(year)} days`} icon={<Trophy size={16} className="text-yellow-400" />} />
+      <div className="mb-8 grid grid-cols-2 gap-2 sm:grid-cols-4">
+        <Stat label="Current streak" value={`${currentStreak(year)} days`} icon={<Flame size={16} className="text-accent" />} />
+        <Stat label="Best streak" value={`${bestStreak(year)} days`} icon={<Trophy size={16} className="text-muted" />} />
         <Stat label="Last 7 days" value={pct(average(last7))} />
         <Stat label="Last 30 days" value={pct(average(last30))} />
       </div>
@@ -52,14 +58,14 @@ async function Progress() {
         <div className="card">
           <DailyChart data={last30.map((d) => ({ date: d.date, pct: Math.round(d.pct * 100), total: d.total, done: d.done }))} threshold={HIT_THRESHOLD * 100} />
           <p className="mt-2 text-xs text-muted">
-            Bars show the share of each day&apos;s tasks you finished. Green bars hit {pct(HIT_THRESHOLD)} or more.
+            Bars show the share of each day&apos;s tasks you finished. Highlighted bars hit {pct(HIT_THRESHOLD)} or more.
           </p>
         </div>
       </Section>
 
-      <Section title={`${today.slice(0, 4)} so far`}>
+      <Section title={`Your ${today.slice(0, 4)}`}>
         <div className="card overflow-x-auto">
-          <YearHeatmap days={year.map((d) => ({ date: d.date, pct: d.pct, total: d.total }))} />
+          <YearHeatmap days={heat} />
         </div>
       </Section>
 
@@ -108,7 +114,7 @@ function Stat({ label, value, icon }: { label: string; value: string; icon?: Rea
         {icon}
         {label}
       </div>
-      <div className="mt-1 text-xl font-semibold">{value}</div>
+      <div className="mt-1.5 text-2xl font-semibold tracking-tight">{value}</div>
     </div>
   );
 }

@@ -1,9 +1,10 @@
 "use client";
 
 import { useOptimistic, useState, useTransition } from "react";
-import { Check, Pencil, Plus, Repeat, Sparkles, Trash2, X } from "lucide-react";
+import { Check, Pencil, Plus, Trash2 } from "lucide-react";
 import { addTask, deleteTask, toggleTask, updateTask } from "@/app/actions/tasks";
 import type { Task } from "@/lib/types";
+import { MicButton } from "./voice";
 
 type GoalOption = { id: string; title: string };
 
@@ -13,7 +14,7 @@ type Props = {
   goals: GoalOption[];
   /** Show the checkbox. Off for tomorrow's plan. */
   checkable?: boolean;
-  /** Show why the AI suggested each task. */
+  /** Show why the coach suggested each task. */
   showReasons?: boolean;
 };
 
@@ -40,26 +41,34 @@ export function TaskList({ date, tasks, goals, checkable = true, showReasons = f
     });
 
   return (
-    <div className="space-y-2">
-      {optimistic.map((t) => (
-        <TaskRow
-          key={t.id}
-          task={t}
-          goals={goals}
-          goalTitle={t.goal_id ? goalTitle.get(t.goal_id) : undefined}
-          checkable={checkable}
-          showReason={showReasons}
-          onToggle={() => onToggle(t)}
-          onDelete={() => onDelete(t)}
-        />
-      ))}
+    <div className="space-y-3">
+      {optimistic.length > 0 && (
+        <div className="overflow-hidden rounded-2xl border border-line bg-surface shadow-card">
+          {optimistic.map((t, i) => (
+            <TaskRow
+              key={t.id}
+              task={t}
+              first={i === 0}
+              goals={goals}
+              goalTitle={t.goal_id ? goalTitle.get(t.goal_id) : undefined}
+              checkable={checkable}
+              showReason={showReasons}
+              onToggle={() => onToggle(t)}
+              onDelete={() => onDelete(t)}
+            />
+          ))}
+        </div>
+      )}
       <AddTask date={date} goals={goals} />
     </div>
   );
 }
 
+const SOURCE_LABEL: Record<Task["source"], string> = { habit: "Daily", ai: "Suggested", manual: "" };
+
 function TaskRow({
   task,
+  first,
   goals,
   goalTitle,
   checkable,
@@ -68,6 +77,7 @@ function TaskRow({
   onDelete,
 }: {
   task: Task;
+  first: boolean;
   goals: GoalOption[];
   goalTitle?: string;
   checkable: boolean;
@@ -79,11 +89,12 @@ function TaskRow({
   const [title, setTitle] = useState(task.title);
   const [goalId, setGoalId] = useState(task.goal_id ?? "");
   const [pending, startTransition] = useTransition();
+  const border = first ? "" : "border-t border-line";
 
   if (editing) {
     return (
       <form
-        className="card space-y-2"
+        className={`space-y-2 bg-surface-2/40 p-3 ${border}`}
         onSubmit={(e) => {
           e.preventDefault();
           startTransition(async () => {
@@ -92,58 +103,69 @@ function TaskRow({
           });
         }}
       >
-        <input className="input" value={title} onChange={(e) => setTitle(e.target.value)} autoFocus />
+        <TitleInput value={title} onChange={setTitle} />
         <GoalSelect goals={goals} value={goalId} onChange={setGoalId} />
         <div className="flex justify-end gap-2">
           <button type="button" className="btn-ghost" onClick={() => setEditing(false)}>
-            <X size={16} /> Cancel
+            Cancel
           </button>
           <button className="btn-primary" disabled={pending || !title.trim()}>
-            <Check size={16} /> Save
+            Save
           </button>
         </div>
       </form>
     );
   }
 
+  const meta = [SOURCE_LABEL[task.source], goalTitle].filter(Boolean).join(" · ");
+
   return (
-    <div className="card flex items-start gap-3 py-3">
-      {checkable && (
+    <div className={`group flex items-start gap-3 px-4 py-3.5 ${border}`}>
+      {checkable ? (
         <button
           onClick={onToggle}
           aria-label={task.done ? "Mark as not done" : "Mark as done"}
-          className={`mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-lg border-2 transition ${
-            task.done ? "border-accent bg-accent text-accent-fg" : "border-line"
+          className={`mt-px flex h-[22px] w-[22px] shrink-0 items-center justify-center rounded-full border-[1.5px] transition ${
+            task.done ? "border-accent bg-accent text-white" : "border-muted/50 hover:border-fg"
           }`}
         >
-          {task.done && <Check size={16} strokeWidth={3} />}
+          {task.done && <Check size={13} strokeWidth={3} />}
         </button>
+      ) : (
+        <span className="mt-2 h-1.5 w-1.5 shrink-0 rounded-full bg-muted/60" />
       )}
       <div className="min-w-0 flex-1">
-        <p className={`text-[15px] leading-snug ${task.done ? "text-muted line-through" : ""}`}>{task.title}</p>
-        <div className="mt-1 flex flex-wrap items-center gap-1.5 text-xs text-muted">
-          {task.source === "habit" && (
-            <span className="inline-flex items-center gap-1">
-              <Repeat size={12} /> Daily
-            </span>
-          )}
-          {task.source === "ai" && (
-            <span className="inline-flex items-center gap-1 text-accent/80">
-              <Sparkles size={12} /> Suggested
-            </span>
-          )}
-          {goalTitle && <span className="rounded-md bg-surface-2 px-1.5 py-0.5">{goalTitle}</span>}
-        </div>
-        {showReason && task.reason && <p className="mt-1.5 text-xs text-muted">{task.reason}</p>}
+        <p className={`text-[15px] leading-snug transition ${task.done ? "text-muted line-through decoration-muted/50" : ""}`}>
+          {task.title}
+        </p>
+        {meta && <p className="mt-1 text-xs text-muted">{meta}</p>}
+        {showReason && task.reason && !task.done && (
+          <p className="mt-1.5 text-[13px] leading-snug text-muted">{task.reason}</p>
+        )}
       </div>
-      <div className="flex shrink-0 gap-1">
-        <button onClick={() => setEditing(true)} className="rounded-lg p-1.5 text-muted hover:text-fg" aria-label="Edit">
-          <Pencil size={16} />
+      <div className="flex shrink-0 gap-0.5 md:opacity-0 md:transition md:group-hover:opacity-100">
+        <button onClick={() => setEditing(true)} className="icon-btn" aria-label="Edit">
+          <Pencil size={15} />
         </button>
-        <button onClick={onDelete} className="rounded-lg p-1.5 text-muted hover:text-red-400" aria-label="Delete">
-          <Trash2 size={16} />
+        <button onClick={onDelete} className="icon-btn hover:text-danger" aria-label="Delete">
+          <Trash2 size={15} />
         </button>
       </div>
+    </div>
+  );
+}
+
+function TitleInput({ value, onChange }: { value: string; onChange: (v: string) => void }) {
+  return (
+    <div className="flex items-center gap-1 rounded-xl border border-line bg-surface pr-1 focus-within:border-fg/30">
+      <input
+        className="min-w-0 flex-1 bg-transparent px-3.5 py-2.5 text-[15px] outline-none placeholder:text-muted"
+        placeholder="What do you want to do?"
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+        autoFocus
+      />
+      <MicButton value={value} onChange={onChange} className="h-9 w-9" />
     </div>
   );
 }
@@ -158,7 +180,7 @@ function AddTask({ date, goals }: { date: string; goals: GoalOption[] }) {
     return (
       <button
         onClick={() => setOpen(true)}
-        className="flex w-full items-center gap-2 rounded-2xl border border-dashed border-line px-4 py-3 text-sm text-muted hover:text-fg"
+        className="flex w-full items-center gap-2 rounded-2xl px-4 py-2.5 text-sm text-muted transition hover:bg-surface-2 hover:text-fg"
       >
         <Plus size={16} /> Add a task
       </button>
@@ -178,20 +200,14 @@ function AddTask({ date, goals }: { date: string; goals: GoalOption[] }) {
         });
       }}
     >
-      <input
-        className="input"
-        placeholder="What do you want to do?"
-        value={title}
-        onChange={(e) => setTitle(e.target.value)}
-        autoFocus
-      />
+      <TitleInput value={title} onChange={setTitle} />
       <GoalSelect goals={goals} value={goalId} onChange={setGoalId} />
       <div className="flex justify-end gap-2">
         <button type="button" className="btn-ghost" onClick={() => setOpen(false)}>
           Cancel
         </button>
         <button className="btn-primary" disabled={pending || !title.trim()}>
-          <Plus size={16} /> Add
+          Add
         </button>
       </div>
     </form>
