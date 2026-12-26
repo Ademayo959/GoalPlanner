@@ -1,0 +1,108 @@
+-- Goal Helper schema. Run this once in the Supabase SQL editor.
+-- The app talks to the database only from the server with the secret
+-- (service role) key. RLS is enabled with no policies, so the public
+-- anon key cannot read or write anything.
+
+-- Who you are. Single row.
+create table if not exists profile (
+  id int primary key default 1 check (id = 1),
+  name text not null default '',
+  about text not null default '',
+  updated_at timestamptz not null default now()
+);
+insert into profile (id) values (1) on conflict do nothing;
+
+-- Big goals for the year.
+create table if not exists goals (
+  id uuid primary key default gen_random_uuid(),
+  title text not null,
+  description text not null default '',
+  target text not null default '',
+  status text not null default 'active' check (status in ('active', 'paused', 'done')),
+  sort int not null default 0,
+  created_at timestamptz not null default now()
+);
+
+-- Things you do every day (or on set weekdays). 0 = Sunday ... 6 = Saturday.
+create table if not exists habits (
+  id uuid primary key default gen_random_uuid(),
+  title text not null,
+  goal_id uuid references goals (id) on delete set null,
+  days_of_week int[] not null default '{0,1,2,3,4,5,6}',
+  active boolean not null default true,
+  created_at timestamptz not null default now()
+);
+
+-- One row per day. The summary is the AI-written memory of that day.
+create table if not exists days (
+  date date primary key,
+  plan_status text not null default 'draft' check (plan_status in ('draft', 'confirmed')),
+  note text not null default '',
+  summary text,
+  checked_in_at timestamptz,
+  created_at timestamptz not null default now()
+);
+
+-- Tasks for a given day, from habits, AI suggestions, or added by hand.
+create table if not exists tasks (
+  id uuid primary key default gen_random_uuid(),
+  date date not null references days (date) on delete cascade,
+  title text not null,
+  goal_id uuid references goals (id) on delete set null,
+  habit_id uuid references habits (id) on delete set null,
+  source text not null check (source in ('habit', 'ai', 'manual')),
+  reason text not null default '',
+  done boolean not null default false,
+  sort int not null default 0,
+  created_at timestamptz not null default now()
+);
+create index if not exists tasks_date_idx on tasks (date);
+create index if not exists tasks_goal_idx on tasks (goal_id);
+
+-- Weekly roll-ups of the daily summaries. week_start is a Monday.
+create table if not exists weekly_summaries (
+  week_start date primary key,
+  summary text not null,
+  created_at timestamptz not null default now()
+);
+
+-- Notes the AI (or you) saved about you.
+create table if not exists memories (
+  id uuid primary key default gen_random_uuid(),
+  content text not null,
+  source text not null default 'chat' check (source in ('chat', 'manual')),
+  created_at timestamptz not null default now()
+);
+
+create table if not exists chat_messages (
+  id bigint generated always as identity primary key,
+  role text not null check (role in ('user', 'model')),
+  content text not null,
+  created_at timestamptz not null default now()
+);
+
+create table if not exists push_subscriptions (
+  endpoint text primary key,
+  p256dh text not null,
+  auth text not null,
+  created_at timestamptz not null default now()
+);
+
+-- PIN brute-force protection. Single row.
+create table if not exists auth_state (
+  id int primary key default 1 check (id = 1),
+  failed_count int not null default 0,
+  locked_until timestamptz
+);
+insert into auth_state (id) values (1) on conflict do nothing;
+
+alter table profile enable row level security;
+alter table goals enable row level security;
+alter table habits enable row level security;
+alter table days enable row level security;
+alter table tasks enable row level security;
+alter table weekly_summaries enable row level security;
+alter table memories enable row level security;
+alter table chat_messages enable row level security;
+alter table push_subscriptions enable row level security;
+alter table auth_state enable row level security;

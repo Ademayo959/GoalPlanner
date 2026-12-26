@@ -1,0 +1,100 @@
+import "server-only";
+import { addDays, formatDate, todayStr } from "./dates";
+import {
+  getDaysBetween,
+  getGoals,
+  getHabits,
+  getMemories,
+  getProfile,
+  getTasksBetween,
+  getWeeklySummaries,
+} from "./data";
+import type { Task } from "./types";
+
+/**
+ * Builds the memory context Gemini sees on every request:
+ * profile, goals, habits, saved notes, weekly summaries,
+ * the last 7 days in detail, and 30-day stats per goal.
+ */
+export async function buildContext() {
+  const today = todayStr();
+  const from30 = addDays(today, -30);
+  const from7 = addDays(today, -7);
+
+  const [profile, goals, habits, memories, weeks, days, tasks] = await Promise.all([
+    getProfile(),
+    getGoals(),
+    getHabits(),
+    getMemories(),
+    getWeeklySummaries(8),
+    getDaysBetween(from7, today),
+    getTasksBetween(from30, today),
+  ]);
+
+  const goalTitle = new Map(goals.map((g) => [g.id, g.title]));
+  const lines: string[] = [];
+
+  lines.push(`TODAY: ${formatDate(today)} (${today})`);
+
+  lines.push("\n## ABOUT ME");
+  if (profile.name) lines.push(`Name: ${profile.name}`);
+  lines.push(profile.about || "(nothing written yet)");
+
+  lines.push("\n## BIG GOALS FOR THE YEAR");
+  if (!goals.length) lines.push("(none yet)");
+  for (const g of goals) {
+    lines.push(
+      `- [id:${g.id}] ${g.title} (${g.status})` +
+        (g.target ? ` | target: ${g.target}` : "") +
+        (g.description ? `\n  ${g.description}` : ""),
+    );
+  }
+
+  lines.push("\n## DAILY HABITS");
+  const activeHabits = habits.filter((h) => h.active);
+  if (!activeHabits.length) lines.push("(none yet)");
+  for (const h of activeHabits) {
+    const goal = h.goal_id ? ` -> ${goalTitle.get(h.goal_id) ?? "?"}` : "";
+    lines.push(`- ${h.title}${goal}`);
+  }
+
+  lines.push("\n## THINGS I'VE TOLD YOU TO REMEMBER");
+  if (!memories.length) lines.push("(none yet)");
+  for (const m of memories) lines.push(`- ${m.content}`);
+
+  if (weeks.length) {
+    lines.push("\n## WEEKLY SUMMARIES");
+    for (const w of weeks) lines.push(`Week of ${w.week_start}: ${w.summary}`);
+  }
+
+  lines.push("\n## LAST 7 DAYS");
+  const byDate = groupByDate(tasks);
+  for (const d of days) {
+    const t = byDate.get(d.date) ?? [];
+    const done = t.filter((x) => x.done).length;
+    lines.push(`\n${d.date} (${formatDate(d.date, { month: "short" })}): ${done}/${t.length} done`);
+    for (const x of t) lines.push(`  [${x.done ? "x" : " "}] ${x.title}`);
+    if (d.note) lines.push(`  My note: ${d.note}`);
+    if (d.summary) lines.push(`  Summary: ${d.summary}`);
+  }
+
+  lines.push("\n## LAST 30 DAYS PER GOAL");
+  for (const g of goals.filter((g) => g.status === "active")) {
+    const t = tasks.filter((x) => x.goal_id === g.id);
+    const done = t.filter((x) => x.done).length;
+    const last = t.filter((x) => x.done).at(-1)?.date;
+    lines.push(`- ${g.title}: ${done}/${t.length} tasks done${last ? `, last done ${last}` : ", nothing done"}`);
+  }
+
+  return lines.join("\n");
+}
+
+export function groupByDate(tasks: Task[]) {
+  const map = new Map<string, Task[]>();
+  for (const t of tasks) {
+    const list = map.get(t.date) ?? [];
+    list.push(t);
+    map.set(t.date, list);
+  }
+  return map;
+}
