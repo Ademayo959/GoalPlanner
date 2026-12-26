@@ -40,22 +40,33 @@ export async function buildContext() {
   if (profile.name) lines.push(`Name: ${profile.name}`);
   lines.push(profile.about || "(nothing written yet)");
 
-  lines.push("\n## BIG GOALS FOR THE YEAR");
-  if (!goals.length) lines.push("(none yet)");
-  for (const g of goals) {
-    lines.push(
-      `- [id:${g.id}] ${g.title} (${g.status})` +
-        (g.target ? ` | target: ${g.target}` : "") +
-        (g.description ? `\n  ${g.description}` : ""),
-    );
+  const goalLine = (g: (typeof goals)[number], rank?: number) =>
+    `- ${rank ? `#${rank} ` : ""}[id:${g.id}] ${g.title} (${g.status})` +
+    (g.due_date ? ` | due ${g.due_date}` : "") +
+    (g.target ? ` | target: ${g.target}` : "") +
+    (g.description ? `\n  ${g.description}` : "");
+
+  const sections: [string, string, boolean][] = [
+    ["mid", "MID GOALS (1-2 months: gigs, hackathons, short pushes), in priority order", true],
+    ["months", "4-5 MONTH GOALS, in priority order", true],
+    ["year", "BIG GOALS FOR THE YEAR", false],
+  ];
+  for (const [horizon, heading, ranked] of sections) {
+    const list = goals.filter((g) => (g.horizon ?? "year") === horizon && g.status !== "done");
+    lines.push(`\n## ${heading}`);
+    if (!list.length) lines.push("(none right now)");
+    list.forEach((g, i) => lines.push(goalLine(g, ranked ? i + 1 : undefined)));
   }
+  const finished = goals.filter((g) => g.status === "done");
+  if (finished.length) lines.push(`\nFinished goals: ${finished.map((g) => g.title).join("; ")}`);
 
   lines.push("\n## DAILY HABITS");
   const activeHabits = habits.filter((h) => h.active);
   if (!activeHabits.length) lines.push("(none yet)");
   for (const h of activeHabits) {
     const goal = h.goal_id ? ` -> ${goalTitle.get(h.goal_id) ?? "?"}` : "";
-    lines.push(`- ${h.title}${goal}`);
+    const when = h.remind_at ? ` (reminder ${h.remind_at.slice(0, 5)})` : "";
+    lines.push(`- ${h.title}${goal}${when}`);
   }
 
   lines.push("\n## THINGS I'VE TOLD YOU TO REMEMBER");
@@ -72,7 +83,8 @@ export async function buildContext() {
   for (const d of days) {
     const t = byDate.get(d.date) ?? [];
     const done = t.filter((x) => x.done).length;
-    lines.push(`\n${d.date} (${formatDate(d.date, { month: "short" })}): ${done}/${t.length} done`);
+    const recovery = d.mode === "recovery" ? " [RECOVERY MODE: wild day, plan cut to one small task]" : "";
+    lines.push(`\n${d.date} (${formatDate(d.date, { month: "short" })}): ${done}/${t.length} done${recovery}`);
     for (const x of t) lines.push(`  [${x.done ? "x" : " "}] ${x.title}`);
     if (d.note) lines.push(`  My note: ${d.note}`);
     if (d.summary) lines.push(`  Summary: ${d.summary}`);

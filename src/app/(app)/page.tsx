@@ -4,6 +4,7 @@ import { connection } from "next/server";
 import { ArrowRight, CheckCircle2, Moon, Sunrise } from "lucide-react";
 import { GeneratePlanButton } from "@/components/plan-buttons";
 import { TaskList } from "@/components/task-list";
+import { QuickChat, RecoveryToggle } from "@/components/today-tools";
 import { PageHeader, ProgressBar, Skeleton } from "@/components/ui";
 import { formatDate, TIMEZONE, todayStr } from "@/lib/dates";
 import { getDay, getGoals, getProfile, getTasks } from "@/lib/data";
@@ -39,10 +40,16 @@ async function Today() {
   const activeGoals = goals.filter((g) => g.status === "active");
   const done = tasks.filter((t) => t.done).length;
   const firstName = profile.name.split(" ")[0];
+  const recovery = day?.mode === "recovery";
+  const hasSuggestions = tasks.some((t) => t.source === "ai" && !t.done);
 
   return (
     <>
       <PageHeader title={`${greeting()}${firstName ? `, ${firstName}` : ""}`} subtitle={formatDate(date)} />
+
+      <QuickChat name={firstName} />
+
+      {recovery && <RecoveryToggle date={date} on />}
 
       {tasks.length > 0 && (
         <div className="mb-6">
@@ -68,10 +75,23 @@ async function Today() {
           <div className="mx-auto max-w-xs">
             <GeneratePlanButton date={date} label="Plan my day" primary />
           </div>
+          <div className="mx-auto mt-2 max-w-xs">
+            <RecoveryToggle date={date} on={false} />
+          </div>
         </div>
       ) : (
-        <div className="mb-6">
+        <div className="mb-6 space-y-2">
           <TaskList date={date} tasks={tasks} goals={activeGoals} showReasons />
+          {!recovery && (
+            <div className="grid gap-1 sm:grid-cols-2">
+              <GeneratePlanButton
+                date={date}
+                label={hasSuggestions ? "Regenerate suggestions" : "Suggest more tasks"}
+                quiet
+              />
+              {!day?.checked_in_at && <RecoveryToggle date={date} on={false} />}
+            </div>
+          )}
         </div>
       )}
 

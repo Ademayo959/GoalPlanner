@@ -1,54 +1,109 @@
 "use client";
 
 import { useState, useTransition } from "react";
-import { Pencil, Plus, Trash2 } from "lucide-react";
-import { deleteGoal, deleteHabit, saveGoal, saveHabit } from "@/app/actions/goals";
+import { Bell, ChevronDown, ChevronUp, Pencil, Plus, Trash2 } from "lucide-react";
+import { deleteGoal, deleteHabit, moveGoal, saveGoal, saveHabit } from "@/app/actions/goals";
 import { GoalSelect } from "@/components/task-list";
 import { WEEKDAY_LABELS } from "@/lib/dates";
-import type { Goal, Habit } from "@/lib/types";
+import type { Goal, GoalHorizon, Habit } from "@/lib/types";
 
-const STATUS_STYLE: Record<Goal["status"], string> = {
-  active: "text-accent",
-  paused: "text-muted",
-  done: "text-muted",
+const ADD_LABEL: Record<GoalHorizon, string> = {
+  mid: "Add a mid goal (gig, hackathon…)",
+  months: "Add a 4–5 month goal",
+  year: "Add a big goal",
 };
 
-// ---------- Big goals ----------
+function dueLabel(due: string, today: string) {
+  const days = Math.round((Date.parse(due) - Date.parse(today)) / 86400000);
+  const date = new Date(`${due}T00:00:00Z`).toLocaleDateString("en-GB", { timeZone: "UTC", day: "numeric", month: "short" });
+  if (days < 0) return { text: `Overdue · ${date}`, urgent: true };
+  if (days === 0) return { text: "Due today", urgent: true };
+  if (days <= 7) return { text: `Due in ${days} day${days === 1 ? "" : "s"} · ${date}`, urgent: true };
+  return { text: `Due ${date}`, urgent: false };
+}
 
-export function GoalsEditor({ goals }: { goals: Goal[] }) {
+// ---------- Goals (any horizon) ----------
+
+export function GoalsEditor({
+  goals,
+  horizon,
+  ranked = false,
+  today,
+  emptyHint,
+}: {
+  goals: Goal[];
+  horizon: GoalHorizon;
+  ranked?: boolean;
+  today: string;
+  emptyHint?: string;
+}) {
   const [editing, setEditing] = useState<string | "new" | null>(null);
+  const [, startTransition] = useTransition();
 
   return (
     <div className="space-y-2">
-      {goals.map((g) =>
-        editing === g.id ? (
-          <GoalForm key={g.id} goal={g} onDone={() => setEditing(null)} />
-        ) : (
-          <div key={g.id} className="card">
-            <div className="flex items-start justify-between gap-3">
-              <div className="min-w-0">
-                <p className="font-medium">{g.title}</p>
-                {g.target && <p className="mt-0.5 text-sm text-muted">Target: {g.target}</p>}
-                {g.description && <p className="mt-1 text-sm text-muted">{g.description}</p>}
-                <p className={`mt-1.5 text-xs font-medium capitalize ${STATUS_STYLE[g.status]}`}>{g.status}</p>
+      {goals.length === 0 && editing !== "new" && emptyHint && <p className="px-1 text-sm text-muted">{emptyHint}</p>}
+      {goals.map((g, i) => {
+        if (editing === g.id) return <GoalForm key={g.id} goal={g} horizon={horizon} onDone={() => setEditing(null)} />;
+        const due = g.due_date ? dueLabel(g.due_date, today) : null;
+        return (
+          <div key={g.id} className={`card flex items-start gap-3 ${g.status !== "active" ? "opacity-60" : ""}`}>
+            {ranked && (
+              <span className="mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-surface-2 text-xs font-semibold tabular-nums">
+                {i + 1}
+              </span>
+            )}
+            <div className="min-w-0 flex-1">
+              <p className="font-medium leading-snug">{g.title}</p>
+              {g.target && <p className="mt-1 text-sm text-muted">{g.target}</p>}
+              {g.description && <p className="mt-1 line-clamp-2 text-[13px] text-muted/80">{g.description}</p>}
+              <div className="mt-2 flex flex-wrap gap-1.5 text-xs">
+                {g.status !== "active" && <span className="rounded-md bg-surface-2 px-1.5 py-0.5 capitalize text-muted">{g.status}</span>}
+                {due && (
+                  <span className={`rounded-md px-1.5 py-0.5 ${due.urgent ? "bg-accent-soft text-accent" : "bg-surface-2 text-muted"}`}>
+                    {due.text}
+                  </span>
+                )}
               </div>
-              <button onClick={() => setEditing(g.id)} className="p-1.5 text-muted hover:text-fg" aria-label="Edit goal">
-                <Pencil size={16} />
+            </div>
+            <div className="flex shrink-0 flex-col items-center">
+              <button onClick={() => setEditing(g.id)} className="icon-btn" aria-label="Edit goal">
+                <Pencil size={15} />
               </button>
+              {ranked && goals.length > 1 && (
+                <>
+                  <button
+                    onClick={() => startTransition(() => moveGoal(g.id, "up"))}
+                    disabled={i === 0}
+                    className="icon-btn disabled:opacity-20"
+                    aria-label="Higher priority"
+                  >
+                    <ChevronUp size={16} />
+                  </button>
+                  <button
+                    onClick={() => startTransition(() => moveGoal(g.id, "down"))}
+                    disabled={i === goals.length - 1}
+                    className="icon-btn disabled:opacity-20"
+                    aria-label="Lower priority"
+                  >
+                    <ChevronDown size={16} />
+                  </button>
+                </>
+              )}
             </div>
           </div>
-        ),
-      )}
+        );
+      })}
       {editing === "new" ? (
-        <GoalForm onDone={() => setEditing(null)} />
+        <GoalForm horizon={horizon} onDone={() => setEditing(null)} />
       ) : (
-        <AddButton onClick={() => setEditing("new")}>Add a big goal</AddButton>
+        <AddButton onClick={() => setEditing("new")}>{ADD_LABEL[horizon]}</AddButton>
       )}
     </div>
   );
 }
 
-function GoalForm({ goal, onDone }: { goal?: Goal; onDone: () => void }) {
+function GoalForm({ goal, horizon, onDone }: { goal?: Goal; horizon: GoalHorizon; onDone: () => void }) {
   const [pending, startTransition] = useTransition();
   return (
     <form
@@ -62,14 +117,38 @@ function GoalForm({ goal, onDone }: { goal?: Goal; onDone: () => void }) {
     >
       {goal && <input type="hidden" name="id" value={goal.id} />}
       <Field label="Goal">
-        <input name="title" className="input" defaultValue={goal?.title} placeholder="e.g. Run a half marathon" required autoFocus />
+        <input
+          name="title"
+          className="input"
+          defaultValue={goal?.title}
+          placeholder={horizon === "mid" ? "e.g. Liquor Spice site, or HackFUTA 2027" : "e.g. Pass 300 on LeetCode"}
+          required
+          autoFocus
+        />
       </Field>
-      <Field label="Target (how you'll know you hit it)">
-        <input name="target" className="input" defaultValue={goal?.target} placeholder="e.g. Under 2 hours by October" />
+      <Field label="Target (how you'll know it's done)">
+        <input name="target" className="input" defaultValue={goal?.target} placeholder="e.g. Site live with Paystack checkout" />
       </Field>
       <Field label="Details">
-        <textarea name="description" className="input min-h-20" defaultValue={goal?.description} placeholder="Why it matters, where you're starting from…" />
+        <textarea
+          name="description"
+          className="input min-h-20"
+          defaultValue={goal?.description}
+          placeholder="Why it matters, where you're starting from, constraints…"
+        />
       </Field>
+      <div className="grid grid-cols-2 gap-2">
+        <Field label="Timeframe">
+          <select name="horizon" className="input" defaultValue={goal?.horizon ?? horizon}>
+            <option value="mid">Mid (1–2 months)</option>
+            <option value="months">4–5 months</option>
+            <option value="year">Big goal (year)</option>
+          </select>
+        </Field>
+        <Field label="Due date (optional)">
+          <input type="date" name="due_date" className="input" defaultValue={goal?.due_date ?? ""} />
+        </Field>
+      </div>
       <Field label="Status">
         <select name="status" className="input" defaultValue={goal?.status ?? "active"}>
           <option value="active">Active</option>
@@ -98,6 +177,11 @@ function GoalForm({ goal, onDone }: { goal?: Goal; onDone: () => void }) {
 
 // ---------- Daily habits ----------
 
+function formatTime(t: string) {
+  const [h, m] = t.split(":").map(Number);
+  return `${h % 12 || 12}:${String(m).padStart(2, "0")} ${h < 12 ? "am" : "pm"}`;
+}
+
 export function HabitsEditor({ habits, goals }: { habits: Habit[]; goals: { id: string; title: string }[] }) {
   const [editing, setEditing] = useState<string | "new" | null>(null);
   const goalTitle = new Map(goals.map((g) => [g.id, g.title]));
@@ -111,14 +195,19 @@ export function HabitsEditor({ habits, goals }: { habits: Habit[]; goals: { id: 
           <div key={h.id} className={`card flex items-start justify-between gap-3 ${h.active ? "" : "opacity-50"}`}>
             <div className="min-w-0">
               <p className="font-medium">{h.title}</p>
-              <p className="mt-0.5 text-xs text-muted">
-                {describeDays(h.days_of_week)}
-                {h.goal_id && goalTitle.get(h.goal_id) ? ` · ${goalTitle.get(h.goal_id)}` : ""}
-                {h.active ? "" : " · paused"}
+              <p className="mt-1 flex flex-wrap items-center gap-x-1.5 text-xs text-muted">
+                <span>{describeDays(h.days_of_week)}</span>
+                {h.remind_at && (
+                  <span className="inline-flex items-center gap-1">
+                    · <Bell size={11} /> {formatTime(h.remind_at)}
+                  </span>
+                )}
+                {h.goal_id && goalTitle.get(h.goal_id) && <span>· {goalTitle.get(h.goal_id)}</span>}
+                {!h.active && <span>· paused</span>}
               </p>
             </div>
-            <button onClick={() => setEditing(h.id)} className="p-1.5 text-muted hover:text-fg" aria-label="Edit habit">
-              <Pencil size={16} />
+            <button onClick={() => setEditing(h.id)} className="icon-btn" aria-label="Edit habit">
+              <Pencil size={15} />
             </button>
           </div>
         ),
@@ -161,7 +250,7 @@ function HabitForm({ habit, goals, onDone }: { habit?: Habit; goals: { id: strin
               key={d}
               type="button"
               onClick={() => toggleDay(d)}
-              className={`h-9 flex-1 rounded-lg text-xs font-medium ${
+              className={`h-9 flex-1 rounded-lg text-xs font-medium transition ${
                 days.includes(d) ? "bg-primary text-primary-fg" : "bg-surface-2 text-muted"
               }`}
             >
@@ -170,9 +259,14 @@ function HabitForm({ habit, goals, onDone }: { habit?: Habit; goals: { id: strin
           ))}
         </div>
       </Field>
-      <Field label="Works towards">
-        <GoalSelect name="goal_id" goals={goals} defaultValue={habit?.goal_id ?? ""} />
-      </Field>
+      <div className="grid grid-cols-2 gap-2">
+        <Field label="Remind me at">
+          <input type="time" name="remind_at" className="input" defaultValue={habit?.remind_at?.slice(0, 5) ?? ""} />
+        </Field>
+        <Field label="Works towards">
+          <GoalSelect name="goal_id" goals={goals} defaultValue={habit?.goal_id ?? ""} />
+        </Field>
+      </div>
       {habit && (
         <label className="flex items-center gap-2 text-sm">
           <input type="checkbox" name="active" value="on" defaultChecked={habit.active} className="accent-[var(--accent)]" />
@@ -240,7 +334,7 @@ function AddButton({ onClick, children }: { onClick: () => void; children: React
   return (
     <button
       onClick={onClick}
-      className="flex w-full items-center gap-2 rounded-2xl border border-dashed border-line px-4 py-3 text-sm text-muted hover:text-fg"
+      className="flex w-full items-center gap-2 rounded-2xl px-4 py-2.5 text-sm text-muted transition hover:bg-surface-2 hover:text-fg"
     >
       <Plus size={16} /> {children}
     </button>

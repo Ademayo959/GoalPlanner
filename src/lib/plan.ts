@@ -1,17 +1,25 @@
 import "server-only";
-import { aiConfigured, suggestTasks } from "./ai";
+import { aiConfigured, suggestRecoveryTask, suggestReplacement, suggestTasks } from "./ai";
 import { weekday } from "./dates";
-import { ensureDay, getGoals, getHabits, getTasks } from "./data";
+import { ensureDay, getDay, getGoals, getHabits, getTasks } from "./data";
 import { db, must } from "./supabase";
+import type { Task } from "./types";
+
+async function validGoalIds() {
+  return new Set((await getGoals()).map((g) => g.id));
+}
 
 /**
  * Builds the plan for a day: adds habit tasks scheduled for that weekday (once),
  * then replaces any unfinished AI suggestions with fresh ones.
- * Manual tasks and finished tasks are never touched.
+ * Manual tasks and finished tasks are never touched. Recovery days are left alone.
  */
 export async function generatePlan(date: string, { withAi = true } = {}) {
   await ensureDay(date);
-  const [habits, existing, goals] = await Promise.all([getHabits(), getTasks(date), getGoals()]);
+  const day = await getDay(date);
+  if (day?.mode === "recovery") return;
+
+  const [habits, existing, goalIds] = await Promise.all([getHabits(), getTasks(date), validGoalIds()]);
 
   const haveHabit = new Set(existing.map((t) => t.habit_id).filter(Boolean));
   const wd = weekday(date);
@@ -34,7 +42,6 @@ export async function generatePlan(date: string, { withAi = true } = {}) {
 
   const keep = existing.filter((t) => !staleAi.includes(t.id)).map((t) => t.title);
   const suggestions = await suggestTasks(date, [...keep, ...habitRows.map((h) => h.title)]);
-  const goalIds = new Set(goals.map((g) => g.id));
 
   if (suggestions.length) {
     must(
@@ -52,4 +59,55 @@ export async function generatePlan(date: string, { withAi = true } = {}) {
         ),
     );
   }
+}
+
+/** Replaces one task with a different suggestion, in the same spot. */
+export async function swapTask(taskId: string) {
+  const task = must(await db().from("tasks").select("*").eq("id", taskId).single<Task>())!;
+  const [others, goalIds] = await Promise.all([getTasks(task.date), validGoalIds()]);
+  const next = await suggestReplacement(
+    task.date,
+    task.title,
+    others.filter((t) => t.id !== task.id).map((t) => t.title),
+  );
+  if (!next) throw new Error("No replacement suggested");
+  must(
+    await db()
+      .from("tasks")
+      .update({
+        title: next.title.slice(0, 200),
+        reason: next.reason?.slice(0, 300) ?? "",
+        goal_id: next.goal_id && goalIds.has(next.goal_id) ? next.goal_id : null,
+        source: "ai",
+        habit_id: null,
+        done: false,
+      })
+      .eq("id", task.id),
+  );
+}
+
+/** Wild day: clear everything unfinished and leave one ~10 minute task. */
+export async function startRecovery(date: string) {
+  await ensureDay(date);
+  must(await db().from("tasks").delete().eq("date", date).eq("done", false));
+  const [task, goalIds] = await Promise.all([suggestRecoveryTask(date), validGoalIds()]);
+  must(
+    await db()
+      .from("tasks")
+      .insert({
+        date,
+        title: task.title.slice(0, 200),
+        reason: task.reason?.slice(0, 300) ?? "",
+        goal_id: task.goal_id && goalIds.has(task.goal_id) ? task.goal_id : null,
+        source: "ai",
+        sort: 0,
+      }),
+  );
+  must(await db().from("days").update({ mode: "recovery" }).eq("date", date));
+}
+
+/** Back to a normal day: restores habits and fresh suggestions. */
+export async function endRecovery(date: string) {
+  must(await db().from("days").update({ mode: "normal" }).eq("date", date));
+  await generatePlan(date);
 }

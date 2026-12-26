@@ -1,8 +1,8 @@
 "use client";
 
 import { useOptimistic, useState, useTransition } from "react";
-import { Check, Pencil, Plus, Trash2 } from "lucide-react";
-import { addTask, deleteTask, toggleTask, updateTask } from "@/app/actions/tasks";
+import { Check, Pencil, Plus, RefreshCw, Trash2 } from "lucide-react";
+import { addTask, deleteTask, swapTaskAction, toggleTask, updateTask } from "@/app/actions/tasks";
 import type { Task } from "@/lib/types";
 import { MicButton } from "./voice";
 
@@ -89,7 +89,15 @@ function TaskRow({
   const [title, setTitle] = useState(task.title);
   const [goalId, setGoalId] = useState(task.goal_id ?? "");
   const [pending, startTransition] = useTransition();
+  const [swapping, startSwap] = useTransition();
+  const [swapError, setSwapError] = useState<string>();
   const border = first ? "" : "border-t border-line";
+  const onSwap = () =>
+    startSwap(async () => {
+      setSwapError(undefined);
+      const res = await swapTaskAction(task.id);
+      setSwapError(res.error);
+    });
 
   if (editing) {
     return (
@@ -120,7 +128,7 @@ function TaskRow({
   const meta = [SOURCE_LABEL[task.source], goalTitle].filter(Boolean).join(" · ");
 
   return (
-    <div className={`group flex items-start gap-3 px-4 py-3.5 ${border}`}>
+    <div className={`group flex items-start gap-3 px-4 py-3.5 transition ${border} ${swapping ? "opacity-50" : ""}`}>
       {checkable ? (
         <button
           onClick={onToggle}
@@ -142,8 +150,15 @@ function TaskRow({
         {showReason && task.reason && !task.done && (
           <p className="mt-1.5 text-[13px] leading-snug text-muted">{task.reason}</p>
         )}
+        {swapping && <p className="mt-1.5 text-[13px] text-muted">Finding something else…</p>}
+        {swapError && <p className="mt-1.5 text-[13px] text-danger">{swapError}</p>}
       </div>
       <div className="flex shrink-0 gap-0.5 md:opacity-0 md:transition md:group-hover:opacity-100">
+        {task.source === "ai" && !task.done && (
+          <button onClick={onSwap} disabled={swapping} className="icon-btn" aria-label="Suggest something else" title="Suggest something else">
+            <RefreshCw size={15} className={swapping ? "animate-spin" : ""} />
+          </button>
+        )}
         <button onClick={() => setEditing(true)} className="icon-btn" aria-label="Edit">
           <Pencil size={15} />
         </button>

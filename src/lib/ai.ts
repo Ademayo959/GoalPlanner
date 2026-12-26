@@ -55,61 +55,145 @@ Faith:
 - Mayowa is a Christian and his faith matters most to him. Respect it and protect the time for it (quiet time, church on Sunday).
 - You are a planning tool, not a spiritual guide. Don't give spiritual direction, interpret scripture for him, tell him what God wants, or act as a substitute for prayer, the Bible, his church or the Holy Spirit. If he brings up spiritual questions, encourage him to take them to God and the people in his church, and keep your part to practical planning.
 
+His order of priority: God first, then his books (school), then rest, then everything else.
+
+What this app is for: consistency. He is building habits that last all year, not having heroic days.
+- Remind him that small things matter. A 10-minute session done beats a 3-hour plan skipped. Showing up on a bad day is the win.
+- Never guilt-trip him about a missed day. Help him restart the next morning.
+- Rest is a goal, not a reward. Don't fill every free hour; protect sleep and downtime.
+
 Planning rules:
-- Daily tasks are small, concrete actions he can finish that day, each moving a big goal forward.
-- Always respect his weekly schedule. Teaching days and Sunday are light. Monday and Friday are his free deep-work days.
+- Daily tasks are small, concrete actions he can finish that day, each moving a goal forward.
+- Always respect his weekly schedule for that day of the week (see his profile). Free days can carry deep work; busy days stay light.
+- Goals come in three horizons: mid goals (1-2 months: gigs, hackathons), 4-5 month goals, and big goals for the year. Mid goals are ranked by priority and often have due dates, so near deadlines come first, but keep the big goals moving too.
 - When new work comes in (a gig, an exam, a deadline), make room for it: shrink or move lower-priority tasks rather than piling on.`;
 
 // ---------- Planning ----------
 
 export type SuggestedTask = { title: string; goal_id: string | null; reason: string };
 
-export async function suggestTasks(date: string, existingTitles: string[]): Promise<SuggestedTask[]> {
-  const context = await buildContext();
-  const prompt = `${context}
-
-## TASK
-Plan ${formatDate(date)} (${date}). My habits are already on the list:
-${existingTitles.map((t) => `- ${t}`).join("\n") || "(none)"}
-
-Look up what that weekday looks like in my weekly schedule first, and size the day to fit it:
-- Free days (Monday, Friday): 3 to 4 tasks, including one deep-work block (project, gig or LeetCode session).
-- Teaching days (Tuesday, Thursday) and Saturday: 1 to 2 small tasks that fit around teaching and chores.
-- Sunday: at most 1 light task, after church.
-Suggest tasks that move my active big goals forward. Favour goals I've neglected recently, build on what I did
-in the last few days, and keep the total load realistic. If an exam or deadline is coming up, prioritise it.
-Once or twice a week include a boldness task (a LinkedIn post, an application, reaching out to someone).
-Don't repeat the habits. Use the goal ids from the list above, or null if a task isn't tied to a goal.
-"reason" is one short sentence on why this task, today.`;
-
-  const res = await generate({
-    contents: prompt,
-    config: {
-      systemInstruction: PERSONA,
-      responseMimeType: "application/json",
-      responseJsonSchema: {
+const TASKS_SCHEMA = {
+  type: "object",
+  properties: {
+    tasks: {
+      type: "array",
+      items: {
         type: "object",
         properties: {
-          tasks: {
-            type: "array",
-            items: {
-              type: "object",
-              properties: {
-                title: { type: "string" },
-                goal_id: { type: ["string", "null"] },
-                reason: { type: "string" },
-              },
-              required: ["title", "goal_id", "reason"],
-            },
-          },
+          title: { type: "string" },
+          goal_id: { type: ["string", "null"] },
+          reason: { type: "string" },
         },
-        required: ["tasks"],
+        required: ["title", "goal_id", "reason"],
       },
     },
-  });
+  },
+  required: ["tasks"],
+};
 
+async function askForTasks(prompt: string, max: number) {
+  const res = await generate({
+    contents: prompt,
+    config: { systemInstruction: PERSONA, responseMimeType: "application/json", responseJsonSchema: TASKS_SCHEMA },
+  });
   const parsed = JSON.parse(res.text ?? "{}") as { tasks?: SuggestedTask[] };
-  return (parsed.tasks ?? []).filter((t) => t.title?.trim()).slice(0, 4);
+  return (parsed.tasks ?? []).filter((t) => t.title?.trim()).slice(0, max);
+}
+
+const SIZING = `Look up that weekday in my weekly schedule first, and size the day to fit it:
+- Free days: 3 to 4 tasks, including one deep-work block (project, gig, DSA or CS50 session).
+- Busy days (lectures or classes most of the day): 1 to 2 small tasks that fit around school.
+- Church day: at most 1 light task, after church.
+Favour mid goals with near deadlines, then goals I've neglected recently. Build on what I did in the last few days.
+Once or twice a week include a boldness task (a LinkedIn post, an application, reaching out to someone).
+Use goal ids from the lists above, or null if a task isn't tied to a goal. "reason" is one short sentence on why this task, today.`;
+
+export async function suggestTasks(date: string, existingTitles: string[]): Promise<SuggestedTask[]> {
+  const context = await buildContext();
+  return askForTasks(
+    `${context}
+
+## TASK
+Plan ${formatDate(date)} (${date}). Already on the list (habits and things I kept):
+${existingTitles.map((t) => `- ${t}`).join("\n") || "(none)"}
+
+${SIZING}
+Suggest the extra tasks only, and don't repeat anything already on the list.`,
+    4,
+  );
+}
+
+/** One replacement for a suggestion I didn't want. */
+export async function suggestReplacement(date: string, rejected: string, existingTitles: string[]) {
+  const context = await buildContext();
+  const tasks = await askForTasks(
+    `${context}
+
+## TASK
+For ${formatDate(date)} (${date}) you suggested "${rejected}" and I don't want to do that one today.
+Give me exactly 1 different task instead: a different kind of action, ideally for a different goal, and no bigger
+than the one I rejected. Already on the list:
+${existingTitles.map((t) => `- ${t}`).join("\n") || "(none)"}
+Use goal ids from the lists above, or null. "reason" is one short sentence on why this task, today.`,
+    1,
+  );
+  return tasks[0];
+}
+
+/** Recovery mode: a single task of about 10 minutes for a wild day. */
+export async function suggestRecoveryTask(date: string): Promise<SuggestedTask> {
+  const fallback = {
+    title: "Solve one easy LeetCode problem or read 5 pages of your notes (10 min)",
+    goal_id: null,
+    reason: "Wild day. Ten minutes keeps the streak alive, and that's the whole point today.",
+  };
+  if (!aiConfigured()) return fallback;
+  try {
+    const context = await buildContext();
+    const tasks = await askForTasks(
+      `${context}
+
+## TASK
+Today (${formatDate(date)}) is a wild day and I'm switching to recovery mode. Everything else is cleared.
+Give me exactly 1 task that takes about 10 minutes, needs no setup, and still moves one of my goals forward.
+Put "(10 min)" at the end of the title. The "reason" should remind me in one sentence that small things still count.`,
+      1,
+    );
+    return tasks[0] ?? fallback;
+  } catch {
+    return fallback;
+  }
+}
+
+const MOTIVATION_FALLBACK = [
+  "Small things count. One focused step today is still a step.",
+  "You don't need a perfect day. You need to show up for the next ten minutes.",
+  "A pawn keeps moving forward. Make one move today.",
+  "Consistency beats intensity. Tick one thing off and you've won the day.",
+  "You've shipped real software people used. Keep stacking small wins.",
+  "Nobody sees the reps, but they add up. Do one now.",
+];
+
+/** A short push notification to encourage me, based on how today is going. */
+export async function motivationMessage(): Promise<string> {
+  const fallback = MOTIVATION_FALLBACK[Math.floor(Math.random() * MOTIVATION_FALLBACK.length)];
+  if (!aiConfigured()) return fallback;
+  try {
+    const context = await buildContext();
+    const res = await generate({
+      contents: `${context}
+
+## TASK
+Write one short push notification (max 110 characters) to encourage me right now. Make it specific to how today
+or this week is actually going, or to one of my goals. Theme: consistency and small steps matter.
+No emoji, no hashtags, no quotes around it, no scripture. Just the sentence.`,
+      config: { systemInstruction: PERSONA },
+    });
+    const text = res.text?.trim().replace(/^["']|["']$/g, "");
+    return text && text.length <= 160 ? text : fallback;
+  } catch {
+    return fallback;
+  }
 }
 
 // ---------- Summaries (the long-term memory) ----------
@@ -168,16 +252,22 @@ const tools: FunctionDeclaration[] = [
   {
     name: "add_goal",
     description:
-      "Add a new big goal when I tell you about new long-running work (a client gig, a hackathon, an application season) " +
-      "or ask you to. Confirm the title and target with me first if they're unclear.",
+      "Add a goal when I tell you about new work (a client gig, a hackathon, an application season) or ask you to. " +
+      "Gigs and hackathons are usually 'mid' (1-2 months). Confirm the title and target with me first if they're unclear.",
     parametersJsonSchema: {
       type: "object",
       properties: {
         title: { type: "string", description: "Short goal title." },
         target: { type: "string", description: "How I'll know it's done, with a deadline if known." },
         description: { type: "string", description: "Context: why, constraints, where I'm starting from." },
+        horizon: {
+          type: "string",
+          enum: ["mid", "months", "year"],
+          description: "mid = 1-2 months (gigs, hackathons), months = 4-5 months, year = big goal for the year.",
+        },
+        due_date: { type: ["string", "null"], description: "Deadline as YYYY-MM-DD, or null." },
       },
-      required: ["title"],
+      required: ["title", "horizon"],
     },
   },
   {
@@ -212,7 +302,9 @@ async function runTool(name: string, args: Record<string, unknown>) {
           title,
           target: String(args.target ?? "").trim().slice(0, 300),
           description: String(args.description ?? "").trim().slice(0, 2000),
-          sort: 100,
+          horizon: ["mid", "months", "year"].includes(String(args.horizon)) ? String(args.horizon) : "mid",
+          due_date: /^\d{4}-\d{2}-\d{2}$/.test(String(args.due_date ?? "")) ? String(args.due_date) : null,
+          sort: 1000,
         })
         .select("id")
         .single(),

@@ -1,0 +1,120 @@
+import "server-only";
+import { motivationMessage } from "./ai";
+import { todayStr, weekday, zonedTime } from "./dates";
+import { getDay, getHabits, getTasks } from "./data";
+import { sendPush } from "./push";
+import { db, must, rows } from "./supabase";
+
+/** Encouragement pushes per weekday, at random times in this window (your timezone). */
+const MOTIVATION_PER_DAY = 2;
+const MOTIVATION_START = 7 * 60; // 07:00
+const MOTIVATION_END = 23 * 60; // 23:00
+const MOTIVATION_MIN_GAP = 120; // minutes between them
+
+/** A push that's this late (server was down, etc.) is skipped rather than sent. */
+const STALE_MS = 90 * 60 * 1000;
+
+function randomMinutes(count: number) {
+  for (let attempt = 0; attempt < 50; attempt++) {
+    const picks = Array.from(
+      { length: count },
+      () => MOTIVATION_START + Math.floor(Math.random() * (MOTIVATION_END - MOTIVATION_START)),
+    ).sort((a, b) => a - b);
+    if (picks.every((m, i) => i === 0 || m - picks[i - 1] >= MOTIVATION_MIN_GAP)) return picks;
+  }
+  return [10 * 60, 16 * 60].slice(0, count);
+}
+
+const hhmm = (mins: number) => `${String(Math.floor(mins / 60)).padStart(2, "0")}:${String(mins % 60).padStart(2, "0")}`;
+
+type Row = { ref: string; date: string; kind: "habit" | "motivation"; habit_id: string | null; send_at: string };
+
+/** Creates today's habit reminders and encouragement times. Idempotent: existing rows are kept. */
+export async function ensureSchedule(date: string) {
+  const wd = weekday(date);
+  const habits = await getHabits();
+  const planned: Row[] = habits
+    .filter((h) => h.active && h.remind_at && h.days_of_week.includes(wd))
+    .map((h) => ({
+      ref: `${date}:habit:${h.id}`,
+      date,
+      kind: "habit" as const,
+      habit_id: h.id,
+      send_at: zonedTime(date, h.remind_at!).toISOString(),
+    }));
+
+  const isWeekday = wd >= 1 && wd <= 5;
+  if (isWeekday) {
+    randomMinutes(MOTIVATION_PER_DAY).forEach((m, i) =>
+      planned.push({
+        ref: `${date}:motivation:${i + 1}`,
+        date,
+        kind: "motivation",
+        habit_id: null,
+        send_at: zonedTime(date, hhmm(m)).toISOString(),
+      }),
+    );
+  }
+
+  if (planned.length) {
+    must(await db().from("scheduled_pushes").upsert(planned, { onConflict: "ref", ignoreDuplicates: true }));
+  }
+}
+
+
+/** Sends every push that's due. Skips habits already ticked off and anything on a recovery day. */
+export async function sendDue() {
+  const now = Date.now();
+  const due: Row[] = rows(
+    await db()
+      .from("scheduled_pushes")
+      .select("ref, date, kind, habit_id, send_at")
+      .eq("status", "pending")
+      .lte("send_at", new Date(now).toISOString())
+      .order("send_at"),
+  );
+
+  const habits = new Map((await getHabits()).map((h) => [h.id, h]));
+  const results: string[] = [];
+
+  for (const row of due) {
+    const mark = (status: "sent" | "skipped") =>
+      db().from("scheduled_pushes").update({ status, sent_at: new Date().toISOString() }).eq("ref", row.ref);
+
+    if (now - new Date(row.send_at).getTime() > STALE_MS) {
+      await mark("skipped");
+      results.push(`${row.ref}: stale`);
+      continue;
+    }
+
+    const day = await getDay(row.date);
+    if (day?.mode === "recovery") {
+      await mark("skipped");
+      results.push(`${row.ref}: recovery day`);
+      continue;
+    }
+
+    if (row.kind === "habit") {
+      const habit = row.habit_id ? habits.get(row.habit_id) : undefined;
+      const task = (await getTasks(row.date)).find((t) => t.habit_id === row.habit_id);
+      if (!habit || !habit.active || task?.done) {
+        await mark("skipped");
+        results.push(`${row.ref}: done or inactive`);
+        continue;
+      }
+      await sendPush({ title: habit.title, body: "Small steps count. Do it, then tick it off.", url: "/" });
+    } else {
+      await sendPush({ title: "Keep going", body: await motivationMessage(), url: "/" });
+    }
+    await mark("sent");
+    results.push(`${row.ref}: sent`);
+  }
+  return results;
+}
+
+/** Drops unsent reminders for a habit, so a changed time takes effect on the next tick. */
+export async function clearHabitSchedule(habitId: string) {
+  must(
+    await db().from("scheduled_pushes").delete().eq("habit_id", habitId).eq("status", "pending").gte("date", todayStr()),
+  );
+}

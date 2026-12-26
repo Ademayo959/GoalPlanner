@@ -59,6 +59,31 @@ Open http://localhost:3000 and enter your PIN.
 1. Open your Vercel URL in Chrome → menu → **Add to Home screen / Install app**.
 2. Open the installed app → **Me → Turn on notifications** → **Send test**.
 
+## Habit reminders and encouragement (every 10 minutes)
+
+Vercel's free plan only runs one cron a day, so Supabase calls `/api/cron/tick` every 10 minutes instead.
+That endpoint plans today's habit reminders (each habit's "Remind me at" time) plus 2 encouragement
+pushes at random times between 07:00 and 23:00 on weekdays, and sends whatever is due.
+Reminders for habits you've already ticked off, and anything on a recovery day, are skipped.
+
+After deploying, run this in the Supabase SQL editor (replace the URL and secret):
+
+```sql
+create extension if not exists pg_cron;
+create extension if not exists pg_net;
+
+select cron.schedule(
+  'goalhelper-tick',
+  '*/10 * * * *',
+  $$ select net.http_get(
+       url := 'https://YOUR-APP.vercel.app/api/cron/tick',
+       headers := jsonb_build_object('Authorization', 'Bearer YOUR_CRON_SECRET')
+     ) $$
+);
+```
+
+To stop it: `select cron.unschedule('goalhelper-tick');`
+
 ## Evening reminder time
 
 `vercel.json` schedules the cron in **UTC**: `0 20 * * *` = 20:00 UTC.

@@ -7,7 +7,7 @@ import { aiConfigured, summarizeDay, summarizeWeek } from "@/lib/ai";
 import { requireAuth } from "@/lib/auth";
 import { weekday, weekStart } from "@/lib/dates";
 import { ensureDay } from "@/lib/data";
-import { generatePlan } from "@/lib/plan";
+import { endRecovery, generatePlan, startRecovery, swapTask } from "@/lib/plan";
 import { db, must } from "@/lib/supabase";
 
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
@@ -62,6 +62,33 @@ export async function generateDayPlan(date: string) {
   } catch (err) {
     console.error(err);
     return { error: "Couldn't reach Gemini. Your habits were added; try again in a minute." };
+  }
+  refreshAll();
+  return {};
+}
+
+export async function swapTaskAction(id: string) {
+  await requireAuth();
+  try {
+    await swapTask(id);
+  } catch (err) {
+    console.error(err);
+    return { error: "Couldn't get another suggestion right now. Try again in a minute." };
+  }
+  refreshAll();
+  return {};
+}
+
+export async function setRecovery(date: string, on: boolean) {
+  await requireAuth();
+  checkDate(date);
+  try {
+    if (on) await startRecovery(date);
+    else await endRecovery(date);
+  } catch (err) {
+    console.error(err);
+    refreshAll();
+    return { error: on ? "Recovery mode is on, but the coach couldn't pick a task." : "Couldn't rebuild the plan. Try again." };
   }
   refreshAll();
   return {};

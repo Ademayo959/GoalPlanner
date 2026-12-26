@@ -39,3 +39,30 @@ export function formatDate(date: string, opts: Intl.DateTimeFormatOptions = {}) 
 }
 
 export const WEEKDAY_LABELS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+
+/** Offset of `tz` from UTC at instant `ms`, in milliseconds. */
+function tzOffset(ms: number, tz: string) {
+  const parts = Object.fromEntries(
+    new Intl.DateTimeFormat("en-US", {
+      timeZone: tz,
+      hourCycle: "h23",
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+      hour: "2-digit",
+      minute: "2-digit",
+      second: "2-digit",
+    })
+      .formatToParts(new Date(ms))
+      .map((p) => [p.type, p.value]),
+  );
+  const asUtc = Date.UTC(+parts.year, +parts.month - 1, +parts.day, +parts.hour, +parts.minute, +parts.second);
+  return asUtc - Math.floor(ms / 1000) * 1000;
+}
+
+/** "2027-01-04" + "07:30" in your timezone -> a real instant. */
+export function zonedTime(date: string, time: string, tz = TIMEZONE) {
+  const [h, m] = time.split(":").map(Number);
+  const guess = Date.UTC(+date.slice(0, 4), +date.slice(5, 7) - 1, +date.slice(8, 10), h, m || 0);
+  return new Date(guess - tzOffset(guess, tz));
+}
