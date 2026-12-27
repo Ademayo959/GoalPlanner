@@ -195,3 +195,9 @@ grant select, insert, update, delete on opportunities to service_role;
 revoke all on opportunities from anon, authenticated;
 
 notify pgrst, 'reload schema';
+
+-- ---------- 004: projects ----------
+alter table goals drop constraint if exists goals_horizon_check;
+alter table goals add constraint goals_horizon_check check (horizon in ('year', 'months', 'mid', 'project'));
+
+notify pgrst, 'reload schema';

@@ -29,6 +29,15 @@ async function Goals() {
       <Section title="Daily habits">
         <HabitsEditor habits={habits} goals={goals.map((g) => ({ id: g.id, title: g.title }))} />
       </Section>
+      <Section title="Projects · things you're building">
+        <GoalsEditor
+          goals={of("project")}
+          horizon="project"
+          ranked
+          today={today}
+          emptyHint="Add a project and your coach will break it into small build steps on your free days."
+        />
+      </Section>
       <Section title="Mid goals · 1–2 months, by priority">
         <GoalsEditor
           goals={of("mid")}

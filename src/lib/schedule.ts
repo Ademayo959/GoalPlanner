@@ -155,7 +155,15 @@ async function sendOne(row: Row, now: number, habits: Map<string, Habit>): Promi
         return `${row.ref}: done or removed`;
       }
       const when = `${formatTime(task.start_time)}${task.duration_min ? ` · ${task.duration_min} min` : ""}`;
-      await sendPush({ title: task.title, body: `Now: ${when}. Small steps count.`, url: "/" });
+      if (task.opportunity_id) {
+        await sendPush({
+          title: "Time to apply",
+          body: `${task.title.replace(/^Apply:\s*/, "")} (${when}). Done beats perfect. Open it and start.`,
+          url: "/",
+        });
+      } else {
+        await sendPush({ title: task.title, body: `Now: ${when}. Small steps count.`, url: "/" });
+      }
     } else {
       await sendPush({ title: "Keep going", body: await motivationMessage(), url: "/" });
     }

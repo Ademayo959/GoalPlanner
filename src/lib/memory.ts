@@ -56,6 +56,7 @@ export async function buildContext() {
     (g.description ? `\n  ${g.description}` : "");
 
   const sections: [string, string, boolean][] = [
+    ["project", "PROJECTS (things he is building), in priority order", true],
     ["mid", "MID GOALS (1-2 months: gigs, hackathons, short pushes), in priority order", true],
     ["months", "4-5 MONTH GOALS, in priority order", true],
     ["year", "BIG GOALS FOR THE YEAR", false],

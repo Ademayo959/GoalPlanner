@@ -83,7 +83,7 @@ What this app is for: consistency. He is building habits that last all year, not
 Planning rules:
 - Daily tasks are small, concrete actions he can finish that day, each moving a goal forward.
 - Always respect his weekly schedule for that day of the week (see his profile). Free days can carry deep work; busy days stay light.
-- Goals come in three horizons: mid goals (1-2 months: gigs, hackathons), 4-5 month goals, and big goals for the year. Mid goals are ranked by priority and often have due dates, so near deadlines come first, but keep the big goals moving too.
+- Goals come in four kinds: projects (things he's building), mid goals (1-2 months: gigs, hackathons), 4-5 month goals, and big goals for the year. Break projects into small build steps he can do in one sitting. Mid goals are ranked by priority and often have due dates, so near deadlines come first, but keep the big goals moving too.
 - When new work comes in (a gig, an exam, a deadline), make room for it: shrink or move lower-priority tasks rather than piling on.`;
 
 // ---------- Planning ----------
@@ -208,7 +208,8 @@ Return:
 - "existing": a start time and duration for each numbered item above (use its number as "n"). Keep fixed items as they are.
 - "tasks": only the NEW tasks to add (focus tasks, rest blocks, and at most one application block). Don't repeat anything above.
 Use goal ids from the goal lists, or null. For an application block, set "opportunity_id" to one of the ids listed under
-APPLICATIONS and title it "Apply: <name>". Otherwise set opportunity_id to null.
+APPLICATIONS and title it "Apply: <name>". Never plan an application on a day after its deadline.
+Otherwise set opportunity_id to null.
 "reason" is one short sentence on why this task, today.`,
     PLAN_SCHEMA,
   );
@@ -305,7 +306,11 @@ export type OpportunityPick = {
 };
 
 /** From a list of real listings, picks the ones worth my time. Links always come from the listing, never the model. */
-export async function pickOpportunities(candidates: OpportunityCandidate[], today: string): Promise<OpportunityPick[]> {
+export async function pickOpportunities(
+  candidates: OpportunityCandidate[],
+  today: string,
+  query?: string,
+): Promise<OpportunityPick[]> {
   const context = await buildContext();
   const list = candidates.map((c, i) => `${i}. [${c.source}] ${c.title}\n   ${c.text.slice(0, 350)}`).join("\n");
   const parsed = await askJson<{ picks?: OpportunityPick[] }>(
@@ -313,10 +318,10 @@ export async function pickOpportunities(candidates: OpportunityCandidate[], toda
 
 ## TASK
 Today is ${today}. Below are real opportunity listings. Pick up to 8 that I can apply to as a 300-level
-Nigerian Software Engineering undergraduate: tech internships, undergraduate scholarships and exchanges, fellowships,
+Nigerian Software Engineering undergraduate: tech and software internships (local, remote or abroad), undergraduate scholarships and exchanges, fellowships,
 tech/leadership programmes, conferences with funding, and hackathons I can enter online or in Nigeria.
 Don't self-eliminate for me: include stretches and things I'd be nervous to apply for.
-Only exclude listings that are clearly postgraduate/PhD-only, for unrelated professions, already past their deadline,
+${query ? `He searched specifically for: "${query}". Only pick listings that match that.\n` : ""}Only exclude listings that are clearly postgraduate/PhD-only, for unrelated professions, already past their deadline,
 or that charge an application fee.
 
 ${list}
@@ -450,8 +455,9 @@ const tools: FunctionDeclaration[] = [
         description: { type: "string", description: "Context: why, constraints, where I'm starting from." },
         horizon: {
           type: "string",
-          enum: ["mid", "months", "year"],
-          description: "mid = 1-2 months (gigs, hackathons), months = 4-5 months, year = big goal for the year.",
+          enum: ["project", "mid", "months", "year"],
+          description:
+            "project = something I'm building (an app, a library, a site), mid = 1-2 months (gigs, hackathons), months = 4-5 months, year = big goal for the year.",
         },
         due_date: { type: ["string", "null"], description: "Deadline as YYYY-MM-DD, or null." },
       },
@@ -492,7 +498,7 @@ async function runTool(name: string, args: Record<string, unknown>) {
           title,
           target: String(args.target ?? "").trim().slice(0, 300),
           description: String(args.description ?? "").trim().slice(0, 2000),
-          horizon: ["mid", "months", "year"].includes(String(args.horizon)) ? String(args.horizon) : "mid",
+          horizon: ["project", "mid", "months", "year"].includes(String(args.horizon)) ? String(args.horizon) : "mid",
           due_date: /^\d{4}-\d{2}-\d{2}$/.test(String(args.due_date ?? "")) ? String(args.due_date) : null,
           sort: 1000,
         })

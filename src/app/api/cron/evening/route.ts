@@ -2,7 +2,7 @@ import { aiConfigured, summarizeDay } from "@/lib/ai";
 import { addDays, todayStr } from "@/lib/dates";
 import { getDay, getTasks } from "@/lib/data";
 import { generatePlan } from "@/lib/plan";
-import { topUpOpportunities } from "@/lib/opportunities";
+import { fillMissingDeadlines, topUpOpportunities } from "@/lib/opportunities";
 import { sendPush } from "@/lib/push";
 import { getDailyVerse } from "@/lib/verse";
 
@@ -43,6 +43,8 @@ export async function GET(request: Request) {
     try {
       const added = await topUpOpportunities();
       if (added) log.push(`found ${added} opportunities`);
+      const dated = await fillMissingDeadlines();
+      if (dated) log.push(`found ${dated} deadlines`);
     } catch (err) {
       console.error(err);
       log.push("opportunity search failed");

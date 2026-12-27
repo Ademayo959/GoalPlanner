@@ -29,7 +29,8 @@ export async function applicationsThisWeek(date: string) {
 /** Text block telling the planner how the weekly application target stands. */
 async function applicationsBrief(date: string, alreadyToday: boolean) {
   const [week, open] = await Promise.all([applicationsThisWeek(date), getOpenOpportunities()]);
-  const unscheduled = open.filter((o) => o.status === "new").slice(0, 6);
+  // Only offer opportunities that are still open on this date, nearest deadline first.
+  const unscheduled = open.filter((o) => o.status === "new" && (!o.deadline || o.deadline >= date)).slice(0, 6);
   const remaining = Math.max(0, APPLICATIONS_PER_WEEK - week.planned);
   const lines = [
     "## APPLICATIONS",

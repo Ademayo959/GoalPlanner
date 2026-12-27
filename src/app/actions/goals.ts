@@ -10,7 +10,7 @@ import { db, must } from "@/lib/supabase";
 import type { GoalHorizon, GoalStatus } from "@/lib/types";
 
 const STATUSES: GoalStatus[] = ["active", "paused", "done"];
-const HORIZONS: GoalHorizon[] = ["mid", "months", "year"];
+const HORIZONS: GoalHorizon[] = ["project", "mid", "months", "year"];
 const ID_RE = /^[0-9a-f-]{36}$/i;
 
 function text(v: FormDataEntryValue | null, max: number) {

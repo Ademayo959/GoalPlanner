@@ -20,11 +20,11 @@ function refresh() {
   revalidatePath("/", "layout");
 }
 
-export async function findMoreOpportunities(): Promise<Result & { added?: number }> {
+export async function findMoreOpportunities(query?: string): Promise<Result & { added?: number }> {
   await requireAuth();
   let added = 0;
   const res = await safe(async () => {
-    added = await findOpportunities();
+    added = await findOpportunities(typeof query === "string" ? query : undefined);
     refresh();
   }, "Couldn't search right now. Try again in a minute.");
   return { ...res, added };
@@ -37,6 +37,9 @@ export async function scheduleApplication(id: string, date: string, time: string
     checkId(id);
     if (!DATE_RE.test(date) || date < todayStr() || date > addDays(todayStr(), 60)) throw new Error("Invalid date");
     const opp = must(await db().from("opportunities").select("*").eq("id", id).single<Opportunity>())!;
+    if (opp.deadline && date > opp.deadline) {
+      return { error: `Pick a day on or before the deadline (${opp.deadline}).` };
+    }
     const internship = (await getGoals()).find((g) => /internship/i.test(g.title));
     await ensureDay(date);
     must(

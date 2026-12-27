@@ -1,7 +1,8 @@
 "use client";
 
 import { useState, useTransition } from "react";
-import { CalendarPlus, Check, Clock, ExternalLink, RotateCw, X } from "lucide-react";
+import { CalendarPlus, Check, Clock, ExternalLink, RotateCw, Search, X } from "lucide-react";
+import { MicButton } from "@/components/voice";
 import {
   findMoreOpportunities,
   scheduleApplication,
@@ -30,7 +31,9 @@ export function NextUp({
   today: string;
 }) {
   const [scheduling, setScheduling] = useState(false);
-  const [date, setDate] = useState(defaultDate);
+  // Default to the next free day, but never after the deadline.
+  const latest = o.deadline ?? undefined;
+  const [date, setDate] = useState(latest && defaultDate > latest ? (latest > today ? latest : today) : defaultDate);
   const [time, setTime] = useState("16:00");
   const [duration, setDuration] = useState("60");
   const [error, setError] = useState<string>();
@@ -72,8 +75,10 @@ export function NextUp({
       {scheduling ? (
         <div className="mt-4 space-y-2 border-t border-line pt-4">
           <p className="text-sm font-medium">When will you apply?</p>
+          {latest && <p className="text-xs text-muted">Pick a day before the deadline ({latest}). You&apos;ll get a notification at the time you set.</p>}
+          {!latest && <p className="text-xs text-muted">No deadline found, so go soon. You&apos;ll get a notification at the time you set.</p>}
           <div className="grid grid-cols-3 gap-2">
-            <input type="date" className="input" value={date} min={today} onChange={(e) => setDate(e.target.value)} />
+            <input type="date" className="input" value={date} min={today} max={latest} onChange={(e) => setDate(e.target.value)} />
             <input type="time" className="input" value={time} onChange={(e) => setTime(e.target.value)} />
             <select className="input" value={duration} onChange={(e) => setDuration(e.target.value)}>
               {[30, 45, 60, 90, 120].map((d) => (
@@ -153,25 +158,54 @@ export function OpportunityRow({ opportunity: o }: { opportunity: Opportunity })
 }
 
 export function FindMoreButton() {
+  const [query, setQuery] = useState("");
   const [pending, startTransition] = useTransition();
   const [msg, setMsg] = useState<string>();
+  const search = (q?: string) =>
+    startTransition(async () => {
+      setMsg(undefined);
+      const res = await findMoreOpportunities(q);
+      setMsg(
+        res.error ??
+          (res.added
+            ? `Found ${res.added} new${q ? ` for "${q}"` : ""}.`
+            : q
+              ? `Nothing new for "${q}". Try other words.`
+              : "Nothing new right now. Check back tomorrow."),
+      );
+      if (res.added) setQuery("");
+    });
+
   return (
-    <div>
+    <div className="space-y-2">
+      <form
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (query.trim()) search(query.trim());
+        }}
+        className="flex items-center gap-1 rounded-2xl border border-line bg-surface p-1.5 shadow-card focus-within:border-fg/30"
+      >
+        <Search size={17} className="ml-2 shrink-0 text-muted" />
+        <input
+          value={query}
+          onChange={(e) => setQuery(e.target.value)}
+          placeholder="Search for something specific, e.g. software internships in Europe"
+          className="min-w-0 flex-1 bg-transparent px-2 py-2 text-[15px] outline-none placeholder:text-muted"
+        />
+        <MicButton value={query} onChange={setQuery} className="h-9 w-9" />
+        <button className="btn-primary px-3 py-2" disabled={pending || !query.trim()}>
+          Search
+        </button>
+      </form>
       <button
         className="flex w-full items-center justify-center gap-2 rounded-2xl px-4 py-2.5 text-sm text-muted transition hover:bg-surface-2 hover:text-fg disabled:opacity-50"
         disabled={pending}
-        onClick={() =>
-          startTransition(async () => {
-            setMsg(undefined);
-            const res = await findMoreOpportunities();
-            setMsg(res.error ?? (res.added ? `Found ${res.added} new.` : "Nothing new right now. Check back tomorrow."));
-          })
-        }
+        onClick={() => search()}
       >
         <RotateCw size={15} className={pending ? "animate-spin" : ""} />
-        {pending ? "Searching scholarships, internships and hackathons…" : "Find more opportunities"}
+        {pending ? "Searching internships, scholarships and hackathons…" : "Find more (internships, scholarships, hackathons)"}
       </button>
-      {msg && <p className="mt-1 text-center text-sm text-muted">{msg}</p>}
+      {msg && <p className="text-center text-sm text-muted">{msg}</p>}
     </div>
   );
 }

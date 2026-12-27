@@ -5,13 +5,23 @@ import { db, must, rows } from "./supabase";
 import type { Opportunity } from "./types";
 
 /** Free sources with real, current listings. Links are taken from these feeds, never invented. */
-const RSS_FEEDS = [
-  { name: "Opportunity Desk", url: "https://opportunitydesk.org/feed/" },
-  { name: "Opportunities for Africans", url: "https://www.opportunitiesforafricans.com/feed/" },
-  { name: "Opportunities Corners", url: "https://opportunitiescorners.com/feed/" },
+const SITES = [
+  { name: "Opportunity Desk", base: "https://opportunitydesk.org" },
+  { name: "Opportunities for Africans", base: "https://www.opportunitiesforafricans.com" },
+  { name: "Opportunities Corners", base: "https://opportunitiescorners.com" },
 ];
-const DEVPOST =
-  "https://devpost.com/api/hackathons?status[]=upcoming&status[]=open&open_to[]=public&challenge_type[]=online&order_by=deadline";
+type Feed = { name: string; url: string };
+/** Latest posts plus each site's internships category. */
+const DEFAULT_FEEDS: Feed[] = SITES.flatMap((site) => [
+  { name: site.name, url: `${site.base}/feed/` },
+  { name: site.name, url: `${site.base}/category/internships/feed/` },
+]);
+/** The same sites' search, for when you ask for something specific. */
+const searchFeeds = (query: string): Feed[] =>
+  SITES.map((site) => ({ name: site.name, url: `${site.base}/?s=${encodeURIComponent(query)}&feed=rss2` }));
+const devpostUrl = (query?: string) =>
+  "https://devpost.com/api/hackathons?status[]=upcoming&status[]=open&open_to[]=public&order_by=deadline" +
+  (query ? `&search=${encodeURIComponent(query)}` : "&challenge_type[]=online");
 
 const UA = "Mozilla/5.0 (compatible; GoalHelper/1.0; personal opportunity tracker)";
 
@@ -42,15 +52,16 @@ function decode(s: string) {
 
 const MONTHS = ["january", "february", "march", "april", "may", "june", "july", "august", "september", "october", "november", "december"];
 
-/** Reads "Deadline: January 17, 2027" (or "17 January 2027") from listing text. */
+/** Reads "Deadline: January 17, 2027" / "Application deadline is 17th Jan 2027" from listing text. */
 export function parseDeadline(text: string) {
+  const lead = "(?:deadline|closing date|applications close|apply by|closes)[^a-z0-9]{0,12}(?:is\\s|on\\s)?(?:[a-z]+day,?\\s)?";
   const m =
-    text.match(/deadline[^a-z0-9]{0,5}(?:is\s)?([a-z]+)\s+(\d{1,2})(?:st|nd|rd|th)?,?\s+(\d{4})/i) ??
-    text.match(/deadline[^a-z0-9]{0,5}(?:is\s)?(\d{1,2})(?:st|nd|rd|th)?\s+([a-z]+),?\s+(\d{4})/i);
+    text.match(new RegExp(`${lead}([a-z]{3,9})\\.?\\s+(\\d{1,2})(?:st|nd|rd|th)?,?\\s+(\\d{4})`, "i")) ??
+    text.match(new RegExp(`${lead}(\\d{1,2})(?:st|nd|rd|th)?\\s+(?:of\\s)?([a-z]{3,9})\\.?,?\\s+(\\d{4})`, "i"));
   if (!m) return null;
   const [month, day] = /^\d/.test(m[1]) ? [m[2], m[1]] : [m[1], m[2]];
-  const mi = MONTHS.indexOf(month.toLowerCase());
-  if (mi < 0) return null;
+  const mi = MONTHS.findIndex((name) => name.startsWith(month.toLowerCase().slice(0, 3)));
+  if (mi < 0 || Number(day) < 1 || Number(day) > 31) return null;
   return `${m[3]}-${String(mi + 1).padStart(2, "0")}-${String(Number(day)).padStart(2, "0")}`;
 }
 
@@ -60,7 +71,7 @@ async function getText(url: string) {
   return res.text();
 }
 
-async function fromRss(feed: (typeof RSS_FEEDS)[number]): Promise<OpportunityCandidate[]> {
+async function fromRss(feed: Feed): Promise<OpportunityCandidate[]> {
   const xml = await getText(feed.url);
   return xml
     .split("<item>")
@@ -75,8 +86,8 @@ async function fromRss(feed: (typeof RSS_FEEDS)[number]): Promise<OpportunityCan
     });
 }
 
-async function fromDevpost(): Promise<OpportunityCandidate[]> {
-  const data = JSON.parse(await getText(DEVPOST)) as {
+async function fromDevpost(query?: string): Promise<OpportunityCandidate[]> {
+  const data = JSON.parse(await getText(devpostUrl(query))) as {
     hackathons?: {
       title: string;
       url: string;
@@ -95,7 +106,8 @@ async function fromDevpost(): Promise<OpportunityCandidate[]> {
       {
         title: h.title,
         url,
-        text: `Online hackathon. ${h.submission_period_dates ?? ""}. ${h.time_left_to_submission ?? ""}. Prizes: ${prize}. Themes: ${themes}.`,
+        // "Nov 11, 2026 - Jan 11, 2027": the end date is the submission deadline.
+        text: `Hackathon. Deadline: ${(h.submission_period_dates ?? "").split(" - ").at(-1)}. ${h.time_left_to_submission ?? ""}. Prizes: ${prize}. Themes: ${themes}.`,
         source: "Devpost",
       },
     ];
@@ -117,13 +129,27 @@ export async function getAllOpportunities(): Promise<Opportunity[]> {
   return rows(await db().from("opportunities").select("*").order("created_at", { ascending: false }).limit(300));
 }
 
+/** Opens a listing page and looks for its deadline. */
+async function lookUpDeadline(url: string) {
+  try {
+    const html = await getText(url);
+    const body = decode(html.replace(/<(script|style)[\s\S]*?<\/\1>/gi, " "));
+    return parseDeadline(body);
+  } catch {
+    return null;
+  }
+}
+
 /**
  * Pulls fresh listings, lets the coach pick the ones that fit, and saves new ones.
+ * Pass a query ("AI internships in Europe") to search for something specific.
  * Returns how many were added.
  */
-export async function findOpportunities() {
+export async function findOpportunities(query?: string) {
   if (!aiConfigured()) throw new Error("GEMINI_API_KEY is not set");
-  const results = await Promise.allSettled([...RSS_FEEDS.map(fromRss), fromDevpost()]);
+  const q = query?.trim().slice(0, 100) || undefined;
+  const feeds = q ? searchFeeds(q) : DEFAULT_FEEDS;
+  const results = await Promise.allSettled([...feeds.map(fromRss), fromDevpost(q)]);
   results.forEach((r) => r.status === "rejected" && console.error("Opportunity source failed", r.reason));
   const all = results.flatMap((r) => (r.status === "fulfilled" ? r.value : []));
   if (!all.length) throw new Error("Couldn't reach any opportunity sources");
@@ -145,10 +171,21 @@ export async function findOpportunities() {
 
   const today = todayStr();
   const candidates = fresh.slice(0, 45);
-  const picks = await pickOpportunities(candidates, today);
-  const rowsToAdd = picks.flatMap((p) => {
+  const picks = await pickOpportunities(candidates, today, q);
+  // Deadline: from the feed text, else from the listing page itself, else whatever the coach read.
+  const deadlines = await Promise.all(
+    picks.map(async (p) => {
+      const c = candidates[p.n];
+      return (
+        parseDeadline(c.text) ??
+        (await lookUpDeadline(c.url)) ??
+        (p.deadline && /^\d{4}-\d{2}-\d{2}$/.test(p.deadline) ? p.deadline : null)
+      );
+    }),
+  );
+  const rowsToAdd = picks.flatMap((p, i) => {
     const c = candidates[p.n];
-    const deadline = parseDeadline(c.text) ?? (p.deadline && /^\d{4}-\d{2}-\d{2}$/.test(p.deadline) ? p.deadline : null);
+    const deadline = deadlines[i];
     if (deadline && deadline < today) return [];
     return [
       {
@@ -168,6 +205,23 @@ export async function findOpportunities() {
     must(await db().from("opportunities").upsert(rowsToAdd, { onConflict: "url", ignoreDuplicates: true }));
   }
   return rowsToAdd.length;
+}
+
+/** Finds deadlines for saved opportunities that don't have one yet. */
+export async function fillMissingDeadlines() {
+  const missing: Pick<Opportunity, "id" | "url">[] = rows(
+    await db().from("opportunities").select("id, url").is("deadline", null).in("status", ["new", "scheduled"]).limit(15),
+  );
+  let found = 0;
+  await Promise.all(
+    missing.map(async (o) => {
+      const deadline = await lookUpDeadline(o.url);
+      if (!deadline) return;
+      must(await db().from("opportunities").update({ deadline }).eq("id", o.id));
+      found++;
+    }),
+  );
+  return found;
 }
 
 /** Keeps the queue topped up. Used by the evening cron. */

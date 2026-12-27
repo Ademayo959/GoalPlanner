@@ -8,6 +8,7 @@ import { WEEKDAY_LABELS } from "@/lib/dates";
 import type { Goal, GoalHorizon, Habit } from "@/lib/types";
 
 const ADD_LABEL: Record<GoalHorizon, string> = {
+  project: "Add a project",
   mid: "Add a mid goal (gig, hackathon…)",
   months: "Add a 4–5 month goal",
   year: "Add a big goal",
@@ -128,7 +129,13 @@ function GoalForm({ goal, horizon, onDone }: { goal?: Goal; horizon: GoalHorizon
           name="title"
           className="input"
           defaultValue={goal?.title}
-          placeholder={horizon === "mid" ? "e.g. Liquor Spice site, or HackFUTA 2027" : "e.g. Pass 300 on LeetCode"}
+          placeholder={
+            horizon === "project"
+              ? "e.g. VoteLive v2, or a Go URL shortener"
+              : horizon === "mid"
+                ? "e.g. Liquor Spice site, or HackFUTA 2027"
+                : "e.g. Pass 300 on LeetCode"
+          }
           required
           autoFocus
         />
@@ -147,6 +154,7 @@ function GoalForm({ goal, horizon, onDone }: { goal?: Goal; horizon: GoalHorizon
       <div className="grid grid-cols-2 gap-2">
         <Field label="Timeframe">
           <select name="horizon" className="input" defaultValue={goal?.horizon ?? horizon}>
+            <option value="project">Project</option>
             <option value="mid">Mid (1–2 months)</option>
             <option value="months">4–5 months</option>
             <option value="year">Big goal (year)</option>

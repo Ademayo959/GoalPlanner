@@ -1,7 +1,7 @@
 export type GoalStatus = "active" | "paused" | "done";
 
-/** year = big goals, months = 4-5 month goals, mid = 1-2 month goals (gigs, hackathons). */
-export type GoalHorizon = "year" | "months" | "mid";
+/** year = big goals, months = 4-5 month goals, mid = 1-2 month goals (gigs, hackathons), project = a build you are working on. */
+export type GoalHorizon = "year" | "months" | "mid" | "project";
 
 export type Goal = {
   id: string;
