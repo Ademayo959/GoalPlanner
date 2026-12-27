@@ -1,6 +1,6 @@
 import "server-only";
 import { motivationMessage } from "./ai";
-import { todayStr, weekday, zonedTime } from "./dates";
+import { formatTime, todayStr, weekday, zonedTime } from "./dates";
 import { getDay, getHabits, getTasks } from "./data";
 import { sendPush } from "./push";
 import { db, must, rows } from "./supabase";
@@ -28,7 +28,14 @@ function randomMinutes(count: number) {
 
 const hhmm = (mins: number) => `${String(Math.floor(mins / 60)).padStart(2, "0")}:${String(mins % 60).padStart(2, "0")}`;
 
-type Row = { ref: string; date: string; kind: "habit" | "motivation"; habit_id: string | null; send_at: string };
+type Row = {
+  ref: string;
+  date: string;
+  kind: "habit" | "motivation" | "task";
+  habit_id: string | null;
+  task_id?: string | null;
+  send_at: string;
+};
 
 /** Creates today's habit reminders and encouragement times. Idempotent: existing rows are kept. */
 export async function ensureSchedule(date: string) {
@@ -60,6 +67,30 @@ export async function ensureSchedule(date: string) {
   if (planned.length) {
     must(await db().from("scheduled_pushes").upsert(planned, { onConflict: "ref", ignoreDuplicates: true }));
   }
+
+  // One push at the start of each timed task. Re-upserted every tick so a changed time moves the reminder.
+  const soon = Date.now() - 5 * 60 * 1000;
+  const taskRows: Row[] = (await getTasks(date))
+    .filter((t) => t.start_time && !t.done)
+    .map((t) => ({
+      ref: `${date}:task:${t.id}`,
+      date,
+      kind: "task" as const,
+      habit_id: null,
+      task_id: t.id,
+      send_at: zonedTime(date, t.start_time!.slice(0, 5)).toISOString(),
+    }))
+    .filter((r) => Date.parse(r.send_at) > soon);
+  if (taskRows.length) {
+    // Only reschedule reminders that haven't gone out yet.
+    const sent = new Set(
+      rows<{ ref: string }>(
+        await db().from("scheduled_pushes").select("ref").in("ref", taskRows.map((r) => r.ref)).neq("status", "pending"),
+      ).map((r) => r.ref),
+    );
+    const pending = taskRows.filter((r) => !sent.has(r.ref));
+    if (pending.length) must(await db().from("scheduled_pushes").upsert(pending, { onConflict: "ref" }));
+  }
 }
 
 
@@ -69,7 +100,7 @@ export async function sendDue() {
   const due: Row[] = rows(
     await db()
       .from("scheduled_pushes")
-      .select("ref, date, kind, habit_id, send_at")
+      .select("ref, date, kind, habit_id, task_id, send_at")
       .eq("status", "pending")
       .lte("send_at", new Date(now).toISOString())
       .order("send_at"),
@@ -112,7 +143,19 @@ async function sendOne(row: Row, now: number, habits: Map<string, Habit>): Promi
         await mark("skipped");
         return `${row.ref}: done or inactive`;
       }
+      if (task?.start_time) {
+        await mark("skipped");
+        return `${row.ref}: covered by the task's own time`;
+      }
       await sendPush({ title: habit.title, body: "Small steps count. Do it, then tick it off.", url: "/" });
+    } else if (row.kind === "task") {
+      const task = (await getTasks(row.date)).find((t) => t.id === row.task_id);
+      if (!task || task.done || !task.start_time) {
+        await mark("skipped");
+        return `${row.ref}: done or removed`;
+      }
+      const when = `${formatTime(task.start_time)}${task.duration_min ? ` · ${task.duration_min} min` : ""}`;
+      await sendPush({ title: task.title, body: `Now: ${when}. Small steps count.`, url: "/" });
     } else {
       await sendPush({ title: "Keep going", body: await motivationMessage(), url: "/" });
     }

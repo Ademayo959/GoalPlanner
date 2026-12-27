@@ -31,6 +31,15 @@ Everything Gemini knows is assembled in `src/lib/memory.ts` on each request:
 3. From **Project Settings → API Keys**, copy the project URL and the **secret** key
    (the `service_role` key on older projects). Only the server uses it.
 
+### Database updates
+
+Run each file in `supabase/migrations/` once, in order, in the SQL Editor. Then run the matching data script:
+
+| SQL file | Then run |
+| --- | --- |
+| `002_horizons_reminders.sql` | `npm run update-2027` |
+| `003_time_blocks_opportunities_verses.sql` | `npm run update-003` |
+
 ### 2. Gemini
 
 Get a free API key at [aistudio.google.com/apikey](https://aistudio.google.com/apikey).

@@ -9,7 +9,8 @@ import {
   getTasksBetween,
   getWeeklySummaries,
 } from "./data";
-import type { Task } from "./types";
+import type { Opportunity, Task } from "./types";
+import { db, rows } from "./supabase";
 
 /**
  * Builds the memory context Gemini sees on every request:
@@ -21,7 +22,7 @@ export async function buildContext() {
   const from30 = addDays(today, -30);
   const from7 = addDays(today, -7);
 
-  const [profile, goals, habits, memories, weeks, days, tasks] = await Promise.all([
+  const [profile, goals, habits, memories, weeks, days, tasks, opps] = await Promise.all([
     getProfile(),
     getGoals(),
     getHabits(),
@@ -29,6 +30,14 @@ export async function buildContext() {
     getWeeklySummaries(8),
     getDaysBetween(from7, today),
     getTasksBetween(from30, today),
+    // Opportunities queue. Empty if the table doesn't exist yet.
+    db()
+      .from("opportunities")
+      .select("id, title, status, deadline")
+      .in("status", ["new", "scheduled", "applied"])
+      .order("created_at", { ascending: false })
+      .limit(25)
+      .then((r) => (r.error ? [] : rows<Pick<Opportunity, "id" | "title" | "status" | "deadline">>(r))),
   ]);
 
   const goalTitle = new Map(goals.map((g) => [g.id, g.title]));
@@ -67,6 +76,11 @@ export async function buildContext() {
     const goal = h.goal_id ? ` -> ${goalTitle.get(h.goal_id) ?? "?"}` : "";
     const when = h.remind_at ? ` (reminder ${h.remind_at.slice(0, 5)})` : "";
     lines.push(`- ${h.title}${goal}${when}`);
+  }
+
+  if (opps.length) {
+    lines.push("\n## OPPORTUNITIES");
+    for (const o of opps) lines.push(`- (${o.status}) ${o.title}${o.deadline ? ` | deadline ${o.deadline}` : ""}`);
   }
 
   lines.push("\n## THINGS I'VE TOLD YOU TO REMEMBER");

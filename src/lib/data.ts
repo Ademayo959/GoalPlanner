@@ -21,7 +21,13 @@ export async function getDay(date: string): Promise<Day | null> {
 
 export async function getTasks(date: string): Promise<Task[]> {
   return rows(
-    await db().from("tasks").select("*").eq("date", date).order("sort").order("created_at"),
+    await db()
+      .from("tasks")
+      .select("*")
+      .eq("date", date)
+      .order("start_time", { ascending: true, nullsFirst: false })
+      .order("sort")
+      .order("created_at"),
   );
 }
 

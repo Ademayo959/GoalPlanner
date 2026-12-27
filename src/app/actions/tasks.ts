@@ -25,6 +25,16 @@ function cleanTitle(title: string) {
   if (!t) throw new Error("Title is required");
   return t;
 }
+const TIME_RE = /^([01]\d|2[0-3]):[0-5]\d$/;
+export type Timing = { start_time: string | null; duration_min: number | null };
+function cleanTiming(t?: Partial<Timing>): Timing {
+  const start = String(t?.start_time ?? "").slice(0, 5);
+  const dur = Number(t?.duration_min);
+  return {
+    start_time: TIME_RE.test(start) ? start : null,
+    duration_min: Number.isInteger(dur) && dur >= 5 && dur <= 480 ? dur : null,
+  };
+}
 function refreshAll() {
   revalidatePath("/", "layout");
 }
@@ -33,12 +43,21 @@ export async function toggleTask(id: string, done: boolean): Promise<Result> {
   await requireAuth();
   return safe(async () => {
     checkId(id);
-    must(await db().from("tasks").update({ done: Boolean(done) }).eq("id", id));
+    const task = must(await db().from("tasks").update({ done: Boolean(done) }).eq("id", id).select("opportunity_id").single<{ opportunity_id: string | null }>());
+    // Ticking an application block marks the opportunity as applied (and un-ticking puts it back).
+    if (task?.opportunity_id) {
+      must(
+        await db()
+          .from("opportunities")
+          .update(done ? { status: "applied", applied_at: new Date().toISOString() } : { status: "scheduled", applied_at: null })
+          .eq("id", task.opportunity_id),
+      );
+    }
     refreshAll();
   }, "Couldn't save that tick. Try again.");
 }
 
-export async function addTask(date: string, title: string, goalId: string | null): Promise<Result> {
+export async function addTask(date: string, title: string, goalId: string | null, timing?: Partial<Timing>): Promise<Result> {
   await requireAuth();
   return safe(async () => {
     checkDate(date);
@@ -47,18 +66,23 @@ export async function addTask(date: string, title: string, goalId: string | null
     must(
       await db()
         .from("tasks")
-        .insert({ date, title: cleanTitle(title), goal_id: goalId || null, source: "manual", sort: 100 }),
+        .insert({ date, title: cleanTitle(title), goal_id: goalId || null, source: "manual", sort: 100, ...cleanTiming(timing) }),
     );
     refreshAll();
   }, "Couldn't add the task. Try again.");
 }
 
-export async function updateTask(id: string, title: string, goalId: string | null): Promise<Result> {
+export async function updateTask(id: string, title: string, goalId: string | null, timing?: Partial<Timing>): Promise<Result> {
   await requireAuth();
   return safe(async () => {
     checkId(id);
     checkId(goalId || null);
-    must(await db().from("tasks").update({ title: cleanTitle(title), goal_id: goalId || null }).eq("id", id));
+    must(
+      await db()
+        .from("tasks")
+        .update({ title: cleanTitle(title), goal_id: goalId || null, ...cleanTiming(timing) })
+        .eq("id", id),
+    );
     refreshAll();
   }, "Couldn't save the task. Try again.");
 }
@@ -67,7 +91,11 @@ export async function deleteTask(id: string): Promise<Result> {
   await requireAuth();
   return safe(async () => {
     checkId(id);
-    must(await db().from("tasks").delete().eq("id", id));
+    const task = must(await db().from("tasks").delete().eq("id", id).select("opportunity_id, done").maybeSingle<{ opportunity_id: string | null; done: boolean }>());
+    // Deleting an unfinished application block puts the opportunity back in the queue.
+    if (task?.opportunity_id && !task.done) {
+      must(await db().from("opportunities").update({ status: "new" }).eq("id", task.opportunity_id).eq("status", "scheduled"));
+    }
     refreshAll();
   }, "Couldn't delete the task. Try again.");
 }

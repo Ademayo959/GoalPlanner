@@ -2,15 +2,18 @@ import { aiConfigured, summarizeDay } from "@/lib/ai";
 import { addDays, todayStr } from "@/lib/dates";
 import { getDay, getTasks } from "@/lib/data";
 import { generatePlan } from "@/lib/plan";
+import { topUpOpportunities } from "@/lib/opportunities";
 import { sendPush } from "@/lib/push";
+import { getDailyVerse } from "@/lib/verse";
 
 export const maxDuration = 60;
 
 /**
  * Runs once every evening (see vercel.json).
  * 1. Fills in yesterday's summary if you never checked in.
- * 2. Drafts tomorrow's plan.
- * 3. Sends the check-in notification.
+ * 2. Tops up the opportunity queue (so the planner has applications to schedule).
+ * 3. Drafts tomorrow's plan and picks tomorrow's verse.
+ * 4. Sends the check-in notification.
  */
 export async function GET(request: Request) {
   const secret = process.env.CRON_SECRET;
@@ -36,6 +39,16 @@ export async function GET(request: Request) {
     }
   }
 
+  if (aiConfigured()) {
+    try {
+      const added = await topUpOpportunities();
+      if (added) log.push(`found ${added} opportunities`);
+    } catch (err) {
+      console.error(err);
+      log.push("opportunity search failed");
+    }
+  }
+
   try {
     const existing = await getTasks(tomorrow);
     if (!existing.length) {
@@ -45,6 +58,13 @@ export async function GET(request: Request) {
   } catch (err) {
     console.error(err);
     log.push("plan failed");
+  }
+
+  try {
+    await getDailyVerse(tomorrow);
+  } catch (err) {
+    console.error(err);
+    log.push("verse failed");
   }
 
   let sent = 0;

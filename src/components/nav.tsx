@@ -2,15 +2,17 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { BarChart3, CalendarCheck, MessageCircle, Target, User } from "lucide-react";
+import { BarChart3, Briefcase, CalendarCheck, MessageCircle, Target, User } from "lucide-react";
 
 const ITEMS = [
   { href: "/", label: "Today", icon: CalendarCheck, match: ["/", "/checkin", "/plan"] },
   { href: "/goals", label: "Goals", icon: Target },
+  { href: "/opportunities", label: "Apply", icon: Briefcase },
   { href: "/progress", label: "Progress", icon: BarChart3 },
   { href: "/chat", label: "Coach", icon: MessageCircle },
-  { href: "/me", label: "Me", icon: User },
-];
+  // On phones, Me is the icon at the top of Today instead of a tab.
+  { href: "/me", label: "Me", icon: User, desktopOnly: true },
+] as { href: string; label: string; icon: typeof Target; match?: string[]; desktopOnly?: boolean }[];
 
 function useActive() {
   const pathname = usePathname();
@@ -24,7 +26,7 @@ export function BottomNav() {
   return (
     <nav className="safe-bottom fixed inset-x-0 bottom-0 z-40 px-3 pb-2 md:hidden">
       <ul className="mx-auto flex max-w-md rounded-2xl border border-line bg-surface/90 p-1 shadow-float backdrop-blur-xl">
-        {ITEMS.map((item) => {
+        {ITEMS.filter((item) => !item.desktopOnly).map((item) => {
           const active = isActive(item);
           const Icon = item.icon;
           return (

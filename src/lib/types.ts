@@ -32,6 +32,9 @@ export type Day = {
   note: string;
   summary: string | null;
   checked_in_at: string | null;
+  verse_ref: string | null;
+  verse_text: string | null;
+  verse_theme: string | null;
 };
 
 export type TaskSource = "habit" | "ai" | "manual";
@@ -46,6 +49,11 @@ export type Task = {
   reason: string;
   done: boolean;
   sort: number;
+  /** "HH:MM:SS" in your timezone, or null for "any time". */
+  start_time: string | null;
+  duration_min: number | null;
+  link: string | null;
+  opportunity_id: string | null;
 };
 
 export type Memory = {
@@ -63,3 +71,22 @@ export type ChatMessage = {
 };
 
 export type Profile = { name: string; about: string };
+
+export type OpportunityStatus = "new" | "scheduled" | "applied" | "skipped";
+
+export type Opportunity = {
+  id: string;
+  url: string;
+  title: string;
+  org: string;
+  kind: string;
+  region: string;
+  deadline: string | null;
+  summary: string;
+  why_you: string;
+  source: string;
+  status: OpportunityStatus;
+  snoozed_until: string | null;
+  applied_at: string | null;
+  created_at: string;
+};

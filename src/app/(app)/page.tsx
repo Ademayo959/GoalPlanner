@@ -1,13 +1,15 @@
 import Link from "next/link";
 import { Suspense } from "react";
 import { connection } from "next/server";
-import { ArrowRight, CheckCircle2, Moon, Sunrise } from "lucide-react";
+import { ArrowRight, Briefcase, CheckCircle2, Moon, Sunrise, User } from "lucide-react";
+import { DailyVerse, DailyVerseSkeleton } from "@/components/daily-verse";
 import { GeneratePlanButton } from "@/components/plan-buttons";
 import { TaskList } from "@/components/task-list";
 import { QuickChat, RecoveryToggle } from "@/components/today-tools";
 import { PageHeader, ProgressBar, Skeleton } from "@/components/ui";
 import { formatDate, TIMEZONE, todayStr } from "@/lib/dates";
 import { getDay, getGoals, getProfile, getTasks } from "@/lib/data";
+import { applicationsThisWeek, APPLICATIONS_PER_WEEK } from "@/lib/plan";
 
 export default function TodayPage() {
   return (
@@ -36,7 +38,13 @@ function greeting() {
 async function Today() {
   await connection();
   const date = todayStr();
-  const [day, tasks, goals, profile] = await Promise.all([getDay(date), getTasks(date), getGoals(), getProfile()]);
+  const [day, tasks, goals, profile, apps] = await Promise.all([
+    getDay(date),
+    getTasks(date),
+    getGoals(),
+    getProfile(),
+    applicationsThisWeek(date).catch(() => null),
+  ]);
   const activeGoals = goals.filter((g) => g.status === "active");
   const done = tasks.filter((t) => t.done).length;
   const firstName = profile.name.split(" ")[0];
@@ -45,7 +53,19 @@ async function Today() {
 
   return (
     <>
-      <PageHeader title={`${greeting()}${firstName ? `, ${firstName}` : ""}`} subtitle={formatDate(date)} />
+      <PageHeader
+        title={`${greeting()}${firstName ? `, ${firstName}` : ""}`}
+        subtitle={formatDate(date)}
+        action={
+          <Link href="/me" className="icon-btn md:hidden" aria-label="Me and settings">
+            <User size={20} />
+          </Link>
+        }
+      />
+
+      <Suspense fallback={<DailyVerseSkeleton />}>
+        <DailyVerse />
+      </Suspense>
 
       <QuickChat name={firstName} />
 
@@ -93,6 +113,21 @@ async function Today() {
             </div>
           )}
         </div>
+      )}
+
+      {apps && (
+        <Link
+          href="/opportunities"
+          className="card mb-2 flex items-center justify-between text-sm transition hover:bg-surface-2"
+        >
+          <span className="flex items-center gap-2.5 font-medium">
+            <Briefcase size={17} className="text-accent" />
+            Applications this week
+          </span>
+          <span className="tabular-nums text-muted">
+            {apps.done}/{APPLICATIONS_PER_WEEK} done{apps.planned > apps.done ? ` · ${apps.planned - apps.done} planned` : ""}
+          </span>
+        </Link>
       )}
 
       <div className="grid gap-2 sm:grid-cols-2">

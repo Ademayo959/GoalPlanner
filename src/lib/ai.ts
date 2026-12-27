@@ -6,7 +6,8 @@ import { db, must } from "./supabase";
 import { ensureDay, getRecentChat } from "./data";
 
 const MODEL = process.env.GEMINI_MODEL || "gemini-3.8-flash";
-const FALLBACK_MODEL = process.env.GEMINI_FALLBACK_MODEL || "gemini-3.5-flash-lite";
+/** Lighter model, used first for quick structured jobs (plans, swaps, verses) and as the fallback for chat. */
+const FAST_MODEL = process.env.GEMINI_FALLBACK_MODEL || "gemini-3.5-flash-lite";
 
 let client: GoogleGenAI | undefined;
 function ai() {
@@ -17,18 +18,28 @@ function ai() {
 
 type GenerateParams = Parameters<GoogleGenAI["models"]["generateContent"]>[0];
 
-/** generateContent with one retry on overload/rate limits, then a lighter free model as fallback. */
-async function generate(params: Omit<GenerateParams, "model">) {
-  const busy = (err: unknown) => /\b(429|500|503)\b|UNAVAILABLE|RESOURCE_EXHAUSTED/.test(String(err));
-  const attempts = [MODEL, MODEL, FALLBACK_MODEL];
+/**
+ * generateContent that moves straight to the other model when one is overloaded.
+ * fast = true tries the light model first (about 1-2 s), which is what planning uses.
+ */
+async function generate(params: Omit<GenerateParams, "model">, { fast = false } = {}) {
+  const busy = (err: unknown) => /\b(429|500|503|504)\b|UNAVAILABLE|RESOURCE_EXHAUSTED|DEADLINE_EXCEEDED|aborted/i.test(String(err));
+  const attempts = fast ? [FAST_MODEL, MODEL, FAST_MODEL] : [MODEL, FAST_MODEL, MODEL];
   let lastErr: unknown;
+  // An overloaded model can hang for minutes. Give up after a few seconds and try the next one.
+  const limits = fast ? [9000, 15000, 20000] : [20000, 15000, 25000];
   for (let i = 0; i < attempts.length; i++) {
     try {
-      return await ai().models.generateContent({ ...params, model: attempts[i] });
+      return await ai().models.generateContent({
+        ...params,
+        model: attempts[i],
+        config: { ...params.config, abortSignal: AbortSignal.timeout(limits[i]) },
+      });
     } catch (err) {
       lastErr = err;
-      if (!busy(err)) throw err;
-      if (i === 0) await new Promise((r) => setTimeout(r, 1500));
+      const timedOut = (err as Error)?.name === "TimeoutError" || (err as Error)?.name === "AbortError";
+      if (!busy(err) && !timedOut) throw err;
+      if (i === 1) await new Promise((r) => setTimeout(r, 800));
     }
   }
   throw lastErr;
@@ -52,8 +63,14 @@ When he asks technical or study questions:
 - School comes first: tests and exams take priority over side projects.
 
 Faith:
-- Mayowa is a Christian and his faith matters most to him. Respect it and protect the time for it (quiet time, church on Sunday).
+- Mayowa is a Christian and his faith matters most to him. Respect it and protect the time for it. Quiet time is his Bible reading and prayer time, first thing each morning. Church is on Sunday.
 - You are a planning tool, not a spiritual guide. Don't give spiritual direction, interpret scripture for him, tell him what God wants, or act as a substitute for prayer, the Bible, his church or the Holy Spirit. If he brings up spiritual questions, encourage him to take them to God and the people in his church, and keep your part to practical planning.
+
+Grades: don't mention his CGPA, GPA numbers or grade targets in task titles, reasons, notifications or encouragement.
+Just plan the studying. Only talk about grades in chat when he brings them up.
+
+Applications: more doing, less talking. He must complete at least 2 applications a week (internships, scholarships,
+programmes, hackathons). Never talk him out of one because it looks like a stretch; he doesn't self-eliminate.
 
 His order of priority: God first, then his books (school), then rest, then everything else.
 
@@ -71,104 +88,266 @@ Planning rules:
 
 // ---------- Planning ----------
 
-export type SuggestedTask = { title: string; goal_id: string | null; reason: string };
+export type SuggestedTask = {
+  title: string;
+  goal_id: string | null;
+  reason: string;
+  start_time: string | null;
+  duration_min: number | null;
+  opportunity_id?: string | null;
+};
 
-const TASKS_SCHEMA = {
+export type ExistingTiming = { n: number; start_time: string | null; duration_min: number | null };
+
+const TASK_ITEM = {
   type: "object",
   properties: {
-    tasks: {
+    title: { type: "string" },
+    goal_id: { type: ["string", "null"] },
+    reason: { type: "string" },
+    start_time: { type: ["string", "null"], description: "24h HH:MM" },
+    duration_min: { type: ["integer", "null"] },
+    opportunity_id: { type: ["string", "null"] },
+  },
+  required: ["title", "goal_id", "reason", "start_time", "duration_min"],
+};
+
+const PLAN_SCHEMA = {
+  type: "object",
+  properties: {
+    existing: {
       type: "array",
       items: {
         type: "object",
         properties: {
-          title: { type: "string" },
-          goal_id: { type: ["string", "null"] },
-          reason: { type: "string" },
+          n: { type: "integer" },
+          start_time: { type: ["string", "null"] },
+          duration_min: { type: ["integer", "null"] },
         },
-        required: ["title", "goal_id", "reason"],
+        required: ["n", "start_time", "duration_min"],
       },
     },
+    tasks: { type: "array", items: TASK_ITEM },
   },
-  required: ["tasks"],
+  required: ["existing", "tasks"],
 };
 
-async function askForTasks(prompt: string, max: number) {
-  const res = await generate({
-    contents: prompt,
-    config: { systemInstruction: PERSONA, responseMimeType: "application/json", responseJsonSchema: TASKS_SCHEMA },
-  });
-  const parsed = JSON.parse(res.text ?? "{}") as { tasks?: SuggestedTask[] };
-  return (parsed.tasks ?? []).filter((t) => t.title?.trim()).slice(0, max);
+const TASKS_SCHEMA = { type: "object", properties: { tasks: { type: "array", items: TASK_ITEM } }, required: ["tasks"] };
+
+const TIME_RE = /^([01]\d|2[0-3]):[0-5]\d$/;
+function cleanTiming<T extends { start_time: string | null; duration_min: number | null }>(t: T): T {
+  const start = t.start_time && TIME_RE.test(t.start_time.slice(0, 5)) ? t.start_time.slice(0, 5) : null;
+  const dur = Number.isInteger(t.duration_min) && t.duration_min! >= 5 && t.duration_min! <= 480 ? t.duration_min : null;
+  return { ...t, start_time: start, duration_min: dur };
+}
+
+async function askJson<T>(prompt: string, schema: object): Promise<T> {
+  const res = await generate(
+    { contents: prompt, config: { systemInstruction: PERSONA, responseMimeType: "application/json", responseJsonSchema: schema } },
+    { fast: true },
+  );
+  return JSON.parse(res.text ?? "{}") as T;
 }
 
 const SIZING = `Look up that weekday in my weekly schedule first, and size the day to fit it. Never overload me;
-an overloaded plan is a recipe for disaster. Habits already on the list count toward the load.
+an overloaded plan is a recipe for disaster. Habits already on the list count toward the load. Rest blocks don't.
 - Free days: at most 2 to 3 focused tasks in total, one of which can be a deep-work block (project, gig, DSA or CS50).
 - Busy days (lectures most of the day): at most 1 small focused task on top of the habits.
 - Church day: at most 1 light task after church, or nothing.
-Studying is non-negotiable: I need to read for school on 5 to 6 days of the week. If my revision habit isn't on
-the list for this day and it isn't Sunday, make one of the tasks a study session for my current courses.
-Rest is a real task: whenever the day has 2 or more focused tasks, add one rest task (e.g. "20 min break: walk,
-stretch, no screens" or "Nap or lie down for 30 min") linked to the Rest goal. Rest tasks don't count toward the limit.
-Favour mid goals with near deadlines, then goals I've neglected recently. Build on what I did in the last few days.
-Once a week include a boldness task (a LinkedIn post, an application, reaching out to someone).
-Use goal ids from the lists above, or null if a task isn't tied to a goal. "reason" is one short sentence on why this task, today.`;
+Studying is non-negotiable: I read for school on 5 to 6 days a week. If my revision habit isn't on the list and it
+isn't Sunday, make one of the tasks a study session for my current courses. Don't mention grades or CGPA.
+Favour mid goals with near deadlines, then goals I've neglected recently. Build on what I did in the last few days.`;
 
-export async function suggestTasks(date: string, existingTitles: string[]): Promise<SuggestedTask[]> {
-  const context = await buildContext();
-  return askForTasks(
-    `${context}
+const TIMING = `Give every task a start time (24h "HH:MM") and a duration in minutes, so the day is a simple timeline:
+- Never put a task during the fixed parts of that weekday in my schedule (lectures, classes, church, laundry).
+- Quiet time (Bible reading and prayer) comes first in the morning, before anything else.
+- Focus blocks: 30-45 min for LeetCode, 45-60 min for study, up to 90 min for deep work, about 60 min for an application.
+- After each focus block (or two short ones) add a rest block of 15-30 min as its own task: reading comics, a walk,
+  music, a nap. Link rest blocks to my Rest goal.
+- Leave gaps. Don't stack the whole day back to back. Nothing after 22:30. No overlaps.
+- If a habit has a reminder time, keep it close to that time unless it clashes.`;
 
-## TASK
-Plan ${formatDate(date)} (${date}). Already on the list (habits and things I kept):
-${existingTitles.map((t) => `- ${t}`).join("\n") || "(none)"}
-
-${SIZING}
-Suggest the extra tasks only, and don't repeat anything already on the list.`,
-    5,
+function listExisting(existing: { title: string; start_time: string | null; duration_min: number | null; fixed: boolean }[]) {
+  return (
+    existing
+      .map(
+        (t, i) =>
+          `${i}. ${t.title}` +
+          (t.fixed && t.start_time ? ` (fixed at ${t.start_time.slice(0, 5)}${t.duration_min ? `, ${t.duration_min} min` : ""})` : ""),
+      )
+      .join("\n") || "(none)"
   );
 }
 
-/** One replacement for a suggestion I didn't want. */
-export async function suggestReplacement(date: string, rejected: string, existingTitles: string[]) {
+/**
+ * Plans a day in one call: times for what's already on the list, plus new tasks with times.
+ * `now` is the current time (HH:MM) when planning today, so nothing lands in the past.
+ */
+export async function suggestPlan(opts: {
+  date: string;
+  existing: { title: string; start_time: string | null; duration_min: number | null; fixed: boolean }[];
+  applications: string;
+  now: string | null;
+}): Promise<{ existing: ExistingTiming[]; tasks: SuggestedTask[] }> {
   const context = await buildContext();
-  const tasks = await askForTasks(
+  const parsed = await askJson<{ existing?: ExistingTiming[]; tasks?: SuggestedTask[] }>(
+    `${context}
+
+${opts.applications}
+
+## TASK
+Plan ${formatDate(opts.date)} (${opts.date}).${opts.now ? ` It's already ${opts.now}, so schedule everything at least 15 minutes from now.` : ""}
+Already on the list (numbered):
+${listExisting(opts.existing)}
+
+${SIZING}
+
+${TIMING}
+
+Return:
+- "existing": a start time and duration for each numbered item above (use its number as "n"). Keep fixed items as they are.
+- "tasks": only the NEW tasks to add (focus tasks, rest blocks, and at most one application block). Don't repeat anything above.
+Use goal ids from the goal lists, or null. For an application block, set "opportunity_id" to one of the ids listed under
+APPLICATIONS and title it "Apply: <name>". Otherwise set opportunity_id to null.
+"reason" is one short sentence on why this task, today.`,
+    PLAN_SCHEMA,
+  );
+  return {
+    existing: (parsed.existing ?? []).map(cleanTiming),
+    tasks: (parsed.tasks ?? []).filter((t) => t.title?.trim()).slice(0, 8).map(cleanTiming),
+  };
+}
+
+/** One replacement for a suggestion I didn't want, sized to the same slot. */
+export async function suggestReplacement(date: string, rejected: string, durationMin: number | null, existingTitles: string[]) {
+  const context = await buildContext();
+  const parsed = await askJson<{ tasks?: SuggestedTask[] }>(
     `${context}
 
 ## TASK
 For ${formatDate(date)} (${date}) you suggested "${rejected}" and I don't want to do that one today.
-Give me exactly 1 different task instead: a different kind of action, ideally for a different goal, and no bigger
-than the one I rejected. Already on the list:
+Give me exactly 1 different task instead: a different kind of action, ideally for a different goal${
+      durationMin ? `, that fits in ${durationMin} minutes` : ", and no bigger than the one I rejected"
+    }. Don't mention grades or CGPA. Already on the list:
 ${existingTitles.map((t) => `- ${t}`).join("\n") || "(none)"}
-Use goal ids from the lists above, or null. "reason" is one short sentence on why this task, today.`,
-    1,
+Use goal ids from the lists above, or null. Set start_time to null. "reason" is one short sentence on why this task, today.`,
+    TASKS_SCHEMA,
   );
-  return tasks[0];
+  return parsed.tasks?.find((t) => t.title?.trim());
 }
 
 /** Recovery mode: a single task of about 10 minutes for a wild day. */
 export async function suggestRecoveryTask(date: string): Promise<SuggestedTask> {
-  const fallback = {
+  const fallback: SuggestedTask = {
     title: "Solve one easy LeetCode problem or read 5 pages of your notes (10 min)",
     goal_id: null,
     reason: "Wild day. Ten minutes keeps the streak alive, and that's the whole point today.",
+    start_time: null,
+    duration_min: 10,
   };
   if (!aiConfigured()) return fallback;
   try {
     const context = await buildContext();
-    const tasks = await askForTasks(
+    const parsed = await askJson<{ tasks?: SuggestedTask[] }>(
       `${context}
 
 ## TASK
 Today (${formatDate(date)}) is a wild day and I'm switching to recovery mode. Everything else is cleared.
 Give me exactly 1 task that takes about 10 minutes, needs no setup, and still moves one of my goals forward.
-Put "(10 min)" at the end of the title. The "reason" should remind me in one sentence that small things still count.`,
-      1,
+Put "(10 min)" at the end of the title, start_time null, duration_min 10. The "reason" should remind me in one
+sentence that small things still count.`,
+      TASKS_SCHEMA,
     );
-    return tasks[0] ?? fallback;
+    const t = parsed.tasks?.find((x) => x.title?.trim());
+    return t ? { ...t, start_time: null, duration_min: 10 } : fallback;
   } catch {
     return fallback;
   }
+}
+
+// ---------- Daily verse ----------
+
+/** Picks a verse reference that fits what I'm going through. The text itself is fetched from a Bible API. */
+export async function pickVerse(date: string, avoid: string[]): Promise<{ reference: string; theme: string } | null> {
+  if (!aiConfigured()) return null;
+  const context = await buildContext();
+  const parsed = await askJson<{ reference?: string; theme?: string }>(
+    `${context}
+
+## TASK
+Choose one Bible verse for me for ${formatDate(date)} that speaks to what I'm actually going through right now:
+look at my recent days, my notes, my upcoming deadlines and the fears in my profile (feeling not enough, shyness,
+consistency, waiting on opportunities, school pressure). Pick a well-known verse or short passage (max 3 verses)
+and give its exact standard reference, like "Isaiah 41:10" or "Philippians 4:6-7".
+Don't use any of these recent ones: ${avoid.join(", ") || "(none)"}.
+"theme" is 2 to 6 words naming the situation it speaks to, like "When you feel behind". No explanation.`,
+    {
+      type: "object",
+      properties: { reference: { type: "string" }, theme: { type: "string" } },
+      required: ["reference", "theme"],
+    },
+  );
+  const reference = parsed.reference?.trim();
+  if (!reference || !/^[1-3]?\s?[A-Za-z][A-Za-z ]+ \d{1,3}:\d{1,3}(-\d{1,3})?$/.test(reference)) return null;
+  return { reference, theme: (parsed.theme ?? "").trim().slice(0, 60) };
+}
+
+// ---------- Opportunities ----------
+
+export type OpportunityCandidate = { title: string; url: string; text: string; source: string };
+export type OpportunityPick = {
+  n: number;
+  kind: string;
+  region: string;
+  deadline: string | null;
+  summary: string;
+  why_you: string;
+};
+
+/** From a list of real listings, picks the ones worth my time. Links always come from the listing, never the model. */
+export async function pickOpportunities(candidates: OpportunityCandidate[], today: string): Promise<OpportunityPick[]> {
+  const context = await buildContext();
+  const list = candidates.map((c, i) => `${i}. [${c.source}] ${c.title}\n   ${c.text.slice(0, 350)}`).join("\n");
+  const parsed = await askJson<{ picks?: OpportunityPick[] }>(
+    `${context}
+
+## TASK
+Today is ${today}. Below are real opportunity listings. Pick up to 8 that I can apply to as a 300-level
+Nigerian Software Engineering undergraduate: tech internships, undergraduate scholarships and exchanges, fellowships,
+tech/leadership programmes, conferences with funding, and hackathons I can enter online or in Nigeria.
+Don't self-eliminate for me: include stretches and things I'd be nervous to apply for.
+Only exclude listings that are clearly postgraduate/PhD-only, for unrelated professions, already past their deadline,
+or that charge an application fee.
+
+${list}
+
+For each pick return: "n" (its number), "kind" (one of internship, scholarship, fellowship, programme, hackathon,
+conference, competition, other), "region" ("nigeria", "africa" or "international"), "deadline" as YYYY-MM-DD if
+the listing says one (else null), "summary" (one plain sentence on what it is and what you get), and "why_you"
+(one short sentence on why it fits me). Best fits first.`,
+    {
+      type: "object",
+      properties: {
+        picks: {
+          type: "array",
+          items: {
+            type: "object",
+            properties: {
+              n: { type: "integer" },
+              kind: { type: "string" },
+              region: { type: "string" },
+              deadline: { type: ["string", "null"] },
+              summary: { type: "string" },
+              why_you: { type: "string" },
+            },
+            required: ["n", "kind", "region", "deadline", "summary", "why_you"],
+          },
+        },
+      },
+      required: ["picks"],
+    },
+  );
+  return (parsed.picks ?? []).filter((p) => Number.isInteger(p.n) && p.n >= 0 && p.n < candidates.length).slice(0, 8);
 }
 
 const MOTIVATION_FALLBACK = [
@@ -186,15 +365,18 @@ export async function motivationMessage(): Promise<string> {
   if (!aiConfigured()) return fallback;
   try {
     const context = await buildContext();
-    const res = await generate({
-      contents: `${context}
+    const res = await generate(
+      {
+        contents: `${context}
 
 ## TASK
 Write one short push notification (max 110 characters) to encourage me right now. Make it specific to how today
 or this week is actually going, or to one of my goals. Theme: consistency and small steps matter.
-No emoji, no hashtags, no quotes around it, no scripture. Just the sentence.`,
-      config: { systemInstruction: PERSONA },
-    });
+No emoji, no hashtags, no quotes around it, no scripture, no grades or CGPA. Just the sentence.`,
+        config: { systemInstruction: PERSONA },
+      },
+      { fast: true },
+    );
     const text = res.text?.trim().replace(/^["']|["']$/g, "");
     return text && text.length <= 160 ? text : fallback;
   } catch {
@@ -284,7 +466,9 @@ const tools: FunctionDeclaration[] = [
       properties: {
         day: { type: "string", enum: ["today", "tomorrow"] },
         title: { type: "string" },
-        goal_id: { type: ["string", "null"], description: "Id of the related big goal, or null." },
+        goal_id: { type: ["string", "null"], description: "Id of the related goal, or null." },
+        start_time: { type: ["string", "null"], description: "24h HH:MM if I gave a time, else null." },
+        duration_min: { type: ["integer", "null"], description: "Minutes, if known." },
       },
       required: ["day", "title"],
     },
@@ -323,10 +507,15 @@ async function runTool(name: string, args: Record<string, unknown>) {
     if (!title) return { ok: false };
     await ensureDay(date);
     const goal_id = typeof args.goal_id === "string" && args.goal_id ? args.goal_id : null;
-    const { error } = await db().from("tasks").insert({ date, title, goal_id, source: "manual", sort: 100 });
+    const timing = cleanTiming({
+      start_time: typeof args.start_time === "string" ? args.start_time : null,
+      duration_min: typeof args.duration_min === "number" ? args.duration_min : null,
+    });
+    const row = { date, title, source: "manual", sort: 100, ...timing };
+    const { error } = await db().from("tasks").insert({ ...row, goal_id });
     if (error) {
       // Most likely an invalid goal id from the model. Retry without it.
-      must(await db().from("tasks").insert({ date, title, source: "manual", sort: 100 }));
+      must(await db().from("tasks").insert(row));
     }
     return { ok: true, date };
   }

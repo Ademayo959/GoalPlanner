@@ -66,3 +66,14 @@ export function zonedTime(date: string, time: string, tz = TIMEZONE) {
   const guess = Date.UTC(+date.slice(0, 4), +date.slice(5, 7) - 1, +date.slice(8, 10), h, m || 0);
   return new Date(guess - tzOffset(guess, tz));
 }
+
+/** Current time in your timezone as "HH:MM". */
+export function nowTime(tz = TIMEZONE) {
+  return new Intl.DateTimeFormat("en-GB", { timeZone: tz, hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(new Date());
+}
+
+/** "16:30:00" -> "4:30 pm" */
+export function formatTime(t: string) {
+  const [h, m] = t.split(":").map(Number);
+  return `${h % 12 || 12}:${String(m).padStart(2, "0")} ${h < 12 ? "am" : "pm"}`;
+}

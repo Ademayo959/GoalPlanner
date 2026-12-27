@@ -9,7 +9,8 @@
     "lint": "eslint",
     "secrets": "node scripts/secrets.mjs",
     "seed": "node --env-file=.env.local scripts/seed.mjs",
-    "update-2027": "node --env-file=.env.local scripts/update-2027.mjs"
+    "update-2027": "node --env-file=.env.local scripts/update-2027.mjs",
+    "update-003": "node --env-file=.env.local scripts/update-003.mjs"
   },
   "dependencies": {
     "@google/genai": "^3.12.0",

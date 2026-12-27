@@ -1,8 +1,9 @@
 "use client";
 
 import { useOptimistic, useState, useTransition } from "react";
-import { Check, Pencil, Plus, RefreshCw, Trash2 } from "lucide-react";
+import { Check, ExternalLink, Pencil, Plus, RefreshCw, Trash2 } from "lucide-react";
 import { addTask, deleteTask, swapTaskAction, toggleTask, updateTask } from "@/app/actions/tasks";
+import { formatTime } from "@/lib/dates";
 import type { Task } from "@/lib/types";
 import { MicButton } from "./voice";
 
@@ -93,6 +94,8 @@ function TaskRow({
   const [editing, setEditing] = useState(false);
   const [title, setTitle] = useState(task.title);
   const [goalId, setGoalId] = useState(task.goal_id ?? "");
+  const [time, setTime] = useState(task.start_time?.slice(0, 5) ?? "");
+  const [duration, setDuration] = useState(task.duration_min ? String(task.duration_min) : "");
   const [pending, startTransition] = useTransition();
   const [swapping, startSwap] = useTransition();
   const [swapError, setSwapError] = useState<string>();
@@ -112,13 +115,17 @@ function TaskRow({
         onSubmit={(e) => {
           e.preventDefault();
           startTransition(async () => {
-            const res = await updateTask(task.id, title, goalId || null);
+            const res = await updateTask(task.id, title, goalId || null, {
+              start_time: time || null,
+              duration_min: duration ? Number(duration) : null,
+            });
             setEditError(res.error);
             if (!res.error) setEditing(false);
           });
         }}
       >
         <TitleInput value={title} onChange={setTitle} />
+        <TimingFields time={time} setTime={setTime} duration={duration} setDuration={setDuration} />
         <GoalSelect goals={goals} value={goalId} onChange={setGoalId} />
         {editError && <p className="text-sm text-danger">{editError}</p>}
         <div className="flex justify-end gap-2">
@@ -133,7 +140,14 @@ function TaskRow({
     );
   }
 
-  const meta = [SOURCE_LABEL[task.source], goalTitle].filter(Boolean).join(" · ");
+  // Goal names stay on the Goals tab; the daily list only shows when and how long.
+  void goalTitle;
+  const when = task.start_time
+    ? `${formatTime(task.start_time)}${task.duration_min ? ` · ${task.duration_min} min` : ""}`
+    : task.duration_min
+      ? `${task.duration_min} min`
+      : "";
+  const meta = [SOURCE_LABEL[task.source]].filter(Boolean).join(" · ");
 
   return (
     <div className={`group flex items-start gap-3 px-4 py-3.5 transition ${border} ${swapping ? "opacity-50" : ""}`}>
@@ -151,10 +165,21 @@ function TaskRow({
         <span className="mt-2 h-1.5 w-1.5 shrink-0 rounded-full bg-muted/60" />
       )}
       <div className="min-w-0 flex-1">
+        {when && <p className="mb-0.5 text-xs font-medium tabular-nums text-accent">{when}</p>}
         <p className={`text-[15px] leading-snug transition ${task.done ? "text-muted line-through decoration-muted/50" : ""}`}>
           {task.title}
         </p>
         {meta && <p className="mt-1 text-xs text-muted">{meta}</p>}
+        {task.link && !task.done && (
+          <a
+            href={task.link}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="mt-2 inline-flex items-center gap-1.5 rounded-lg border border-line bg-surface px-2.5 py-1 text-[13px] font-medium shadow-card hover:bg-surface-2"
+          >
+            Open application <ExternalLink size={13} />
+          </a>
+        )}
         {showReason && task.reason && !task.done && (
           <p className="mt-1.5 text-[13px] leading-snug text-muted">{task.reason}</p>
         )}
@@ -197,6 +222,8 @@ function AddTask({ date, goals }: { date: string; goals: GoalOption[] }) {
   const [open, setOpen] = useState(false);
   const [title, setTitle] = useState("");
   const [goalId, setGoalId] = useState("");
+  const [time, setTime] = useState("");
+  const [duration, setDuration] = useState("");
   const [error, setError] = useState<string>();
   const [pending, startTransition] = useTransition();
 
@@ -217,16 +244,22 @@ function AddTask({ date, goals }: { date: string; goals: GoalOption[] }) {
       onSubmit={(e) => {
         e.preventDefault();
         startTransition(async () => {
-          const res = await addTask(date, title, goalId || null);
+          const res = await addTask(date, title, goalId || null, {
+            start_time: time || null,
+            duration_min: duration ? Number(duration) : null,
+          });
           setError(res.error);
           if (res.error) return;
           setTitle("");
           setGoalId("");
+          setTime("");
+          setDuration("");
           setOpen(false);
         });
       }}
     >
       <TitleInput value={title} onChange={setTitle} />
+      <TimingFields time={time} setTime={setTime} duration={duration} setDuration={setDuration} />
       <GoalSelect goals={goals} value={goalId} onChange={setGoalId} />
       {error && <p className="text-sm text-danger">{error}</p>}
       <div className="flex justify-end gap-2">
@@ -266,5 +299,39 @@ export function GoalSelect({
         </option>
       ))}
     </select>
+  );
+}
+
+const DURATIONS = [10, 15, 20, 30, 45, 60, 90, 120];
+
+function TimingFields({
+  time,
+  setTime,
+  duration,
+  setDuration,
+}: {
+  time: string;
+  setTime: (v: string) => void;
+  duration: string;
+  setDuration: (v: string) => void;
+}) {
+  return (
+    <div className="grid grid-cols-2 gap-2">
+      <label className="block">
+        <span className="label">Start time</span>
+        <input type="time" className="input" value={time} onChange={(e) => setTime(e.target.value)} />
+      </label>
+      <label className="block">
+        <span className="label">How long</span>
+        <select className="input" value={duration} onChange={(e) => setDuration(e.target.value)}>
+          <option value="">Any</option>
+          {DURATIONS.map((d) => (
+            <option key={d} value={d}>
+              {d < 60 ? `${d} min` : `${d / 60} hr${d > 60 ? "s" : ""}`}
+            </option>
+          ))}
+        </select>
+      </label>
+    </div>
   );
 }
