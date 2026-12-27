@@ -3,7 +3,8 @@ import { connection } from "next/server";
 import { PageHeader, Section, Skeleton } from "@/components/ui";
 import { todayStr } from "@/lib/dates";
 import { getGoals, getHabits } from "@/lib/data";
-import type { Goal, GoalHorizon } from "@/lib/types";
+import { goalsInSection } from "@/lib/goal-order";
+import type { GoalHorizon } from "@/lib/types";
 import { GoalsEditor, HabitsEditor } from "./editors";
 
 export default function GoalsPage() {
@@ -21,10 +22,7 @@ async function Goals() {
   await connection();
   const [goals, habits] = await Promise.all([getGoals(), getHabits()]);
   const today = todayStr();
-  // Active goals first, then paused, then done; within that, the saved priority order.
-  const rank = { active: 0, paused: 1, done: 2 } as const;
-  const of = (h: GoalHorizon) =>
-    goals.filter((g) => (g.horizon ?? "year") === h).sort((a: Goal, b: Goal) => rank[a.status] - rank[b.status] || a.sort - b.sort);
+  const of = (h: GoalHorizon) => goalsInSection(goals, h);
 
   return (
     <>

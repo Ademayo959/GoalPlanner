@@ -90,7 +90,9 @@ export function ChatView({ initial, configured, name }: { initial: Msg[]; config
               onClick={() => {
                 if (confirm("Clear the chat history? Saved memories are kept.")) {
                   setMessages([]);
-                  startTransition(() => clearChat());
+                  startTransition(async () => {
+                    setError((await clearChat()).error);
+                  });
                 }
               }}
               className="icon-btn hover:text-danger"

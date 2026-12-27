@@ -11,9 +11,9 @@ exception when duplicate_object then null; end $$;
 alter table habits add column if not exists remind_at time;
 
 -- Recovery mode for wild days.
-alter table days add column if not exists mode text not null default 'normal';
+alter table days add column if not exists day_mode text not null default 'normal';
 do $$ begin
-  alter table days add constraint days_mode_check check (mode in ('normal', 'recovery'));
+  alter table days add constraint days_mode_check check (day_mode in ('normal', 'recovery'));
 exception when duplicate_object then null; end $$;
 
 -- Push notifications planned for a day (habit reminders, encouragement).
@@ -31,3 +31,6 @@ create index if not exists scheduled_pushes_due_idx on scheduled_pushes (status,
 alter table scheduled_pushes enable row level security;
 grant select, insert, update, delete on scheduled_pushes to service_role;
 revoke all on scheduled_pushes from anon, authenticated;
+
+-- Tell Supabase's API to pick up the new columns straight away.
+notify pgrst, 'reload schema';

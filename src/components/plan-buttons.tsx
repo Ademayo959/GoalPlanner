@@ -44,9 +44,21 @@ export function GeneratePlanButton({
 
 export function ConfirmPlanButton({ date }: { date: string }) {
   const [pending, startTransition] = useTransition();
+  const [error, setError] = useState<string>();
   return (
-    <button className="btn-primary w-full" disabled={pending} onClick={() => startTransition(() => confirmPlan(date))}>
-      <Check size={16} /> Lock in tomorrow&apos;s plan
-    </button>
+    <div>
+      <button
+        className="btn-primary w-full"
+        disabled={pending}
+        onClick={() =>
+          startTransition(async () => {
+            setError((await confirmPlan(date)).error);
+          })
+        }
+      >
+        <Check size={16} /> Lock in tomorrow&apos;s plan
+      </button>
+      {error && <p className="mt-2 text-center text-sm text-danger">{error}</p>}
+    </div>
   );
 }

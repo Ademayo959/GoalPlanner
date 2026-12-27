@@ -4,6 +4,7 @@ import { todayStr, weekday, zonedTime } from "./dates";
 import { getDay, getHabits, getTasks } from "./data";
 import { sendPush } from "./push";
 import { db, must, rows } from "./supabase";
+import type { Habit } from "./types";
 
 /** Encouragement pushes per weekday, at random times in this window (your timezone). */
 const MOTIVATION_PER_DAY = 2;
@@ -78,20 +79,30 @@ export async function sendDue() {
   const results: string[] = [];
 
   for (const row of due) {
+    try {
+      results.push(await sendOne(row, now, habits));
+    } catch (err) {
+      console.error("Scheduled push failed", row.ref, err);
+      results.push(`${row.ref}: failed, will retry`);
+    }
+  }
+  return results;
+}
+
+async function sendOne(row: Row, now: number, habits: Map<string, Habit>): Promise<string> {
+  {
     const mark = (status: "sent" | "skipped") =>
       db().from("scheduled_pushes").update({ status, sent_at: new Date().toISOString() }).eq("ref", row.ref);
 
     if (now - new Date(row.send_at).getTime() > STALE_MS) {
       await mark("skipped");
-      results.push(`${row.ref}: stale`);
-      continue;
+      return `${row.ref}: stale`;
     }
 
     const day = await getDay(row.date);
-    if (day?.mode === "recovery") {
+    if (day?.day_mode === "recovery") {
       await mark("skipped");
-      results.push(`${row.ref}: recovery day`);
-      continue;
+      return `${row.ref}: recovery day`;
     }
 
     if (row.kind === "habit") {
@@ -99,17 +110,15 @@ export async function sendDue() {
       const task = (await getTasks(row.date)).find((t) => t.habit_id === row.habit_id);
       if (!habit || !habit.active || task?.done) {
         await mark("skipped");
-        results.push(`${row.ref}: done or inactive`);
-        continue;
+        return `${row.ref}: done or inactive`;
       }
       await sendPush({ title: habit.title, body: "Small steps count. Do it, then tick it off.", url: "/" });
     } else {
       await sendPush({ title: "Keep going", body: await motivationMessage(), url: "/" });
     }
     await mark("sent");
-    results.push(`${row.ref}: sent`);
+    return `${row.ref}: sent`;
   }
-  return results;
 }
 
 /** Drops unsent reminders for a habit, so a changed time takes effect on the next tick. */

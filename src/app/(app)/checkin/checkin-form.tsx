@@ -8,12 +8,15 @@ import { MicButton } from "@/components/voice";
 export function CheckInForm({ date, initialNote }: { date: string; initialNote: string }) {
   const [note, setNote] = useState(initialNote);
   const [pending, startTransition] = useTransition();
+  const [error, setError] = useState<string>();
 
   return (
     <form
       onSubmit={(e) => {
         e.preventDefault();
-        startTransition(() => checkIn(date, note));
+        startTransition(async () => {
+          setError((await checkIn(date, note)).error);
+        });
       }}
       className="space-y-3"
     >
@@ -33,6 +36,7 @@ export function CheckInForm({ date, initialNote }: { date: string; initialNote: 
           </div>
         </div>
       </div>
+      {error && <p className="text-sm text-danger">{error}</p>}
       <button className="btn-primary w-full py-3" disabled={pending}>
         {pending ? "Saving…" : "Save and plan tomorrow"} <ArrowRight size={16} />
       </button>

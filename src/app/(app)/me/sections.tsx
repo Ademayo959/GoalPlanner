@@ -15,16 +15,21 @@ import type { Profile } from "@/lib/types";
 export function ProfileForm({ profile }: { profile: Profile }) {
   const [pending, startTransition] = useTransition();
   const [saved, setSaved] = useState(false);
+  const [error, setError] = useState<string>();
   return (
     <form
       className="card space-y-3"
-      action={(fd) =>
+      onSubmit={(e) => {
+        e.preventDefault();
+        const fd = new FormData(e.currentTarget);
         startTransition(async () => {
-          await saveProfile(fd);
+          const res = await saveProfile(fd);
+          setError(res.error);
+          if (res.error) return;
           setSaved(true);
           setTimeout(() => setSaved(false), 2000);
-        })
-      }
+        });
+      }}
     >
       <label className="block">
         <span className="label">Name</span>
@@ -39,6 +44,7 @@ export function ProfileForm({ profile }: { profile: Profile }) {
           placeholder="Your background, job, routine, what you've achieved, what usually gets in your way…"
         />
       </label>
+      {error && <p className="text-sm text-danger">{error}</p>}
       <button className="btn-primary w-full" disabled={pending}>
         {pending ? "Saving…" : saved ? "Saved" : "Save"}
       </button>
@@ -50,6 +56,7 @@ type MemoryItem = { id: string; content: string; source: "chat" | "manual" };
 
 export function MemoryList({ memories }: { memories: MemoryItem[] }) {
   const [text, setText] = useState("");
+  const [error, setError] = useState<string>();
   const [pending, startTransition] = useTransition();
   return (
     <div className="space-y-2">
@@ -60,7 +67,11 @@ export function MemoryList({ memories }: { memories: MemoryItem[] }) {
         <div key={m.id} className="card flex items-start gap-3 py-3">
           <p className="flex-1 text-sm">{m.content}</p>
           <button
-            onClick={() => startTransition(() => deleteMemory(m.id))}
+            onClick={() =>
+              startTransition(async () => {
+                setError((await deleteMemory(m.id)).error);
+              })
+            }
             className="p-1 text-muted hover:text-danger"
             aria-label="Delete memory"
           >
@@ -68,13 +79,15 @@ export function MemoryList({ memories }: { memories: MemoryItem[] }) {
           </button>
         </div>
       ))}
+      {error && <p className="text-sm text-danger">{error}</p>}
       <form
         className="flex gap-2"
         onSubmit={(e) => {
           e.preventDefault();
           startTransition(async () => {
-            await addMemory(text);
-            setText("");
+            const res = await addMemory(text);
+            setError(res.error);
+            if (!res.error) setText("");
           });
         }}
       >
@@ -130,21 +143,35 @@ export function NotificationSettings({ vapidKey }: { vapidKey: string }) {
         setStatus("Permission denied. Enable notifications for this app in Android settings.");
         return;
       }
-      const reg = await navigator.serviceWorker.ready;
-      const s = await reg.pushManager.subscribe({
-        userVisibleOnly: true,
-        applicationServerKey: urlBase64ToUint8Array(vapidKey),
-      });
-      await savePushSubscription(JSON.parse(JSON.stringify(s)));
-      setSub(s);
-      setStatus("Notifications on.");
+      try {
+        const reg = await navigator.serviceWorker.ready;
+        const s = await reg.pushManager.subscribe({
+          userVisibleOnly: true,
+          applicationServerKey: urlBase64ToUint8Array(vapidKey),
+        });
+        const res = await savePushSubscription(JSON.parse(JSON.stringify(s)));
+        if (res.error) {
+          await s.unsubscribe();
+          setStatus(res.error);
+          return;
+        }
+        setSub(s);
+        setStatus("Notifications on.");
+      } catch (err) {
+        console.error(err);
+        setStatus("Couldn't turn on notifications on this device. Make sure the app is installed and try again.");
+      }
     });
 
   const disable = () =>
     startTransition(async () => {
       if (sub) {
-        await removePushSubscription(sub.endpoint);
-        await sub.unsubscribe();
+        const res = await removePushSubscription(sub.endpoint);
+        if (res.error) {
+          setStatus(res.error);
+          return;
+        }
+        await sub.unsubscribe().catch(() => {});
       }
       setSub(null);
       setStatus("Notifications off.");
@@ -152,8 +179,8 @@ export function NotificationSettings({ vapidKey }: { vapidKey: string }) {
 
   const test = () =>
     startTransition(async () => {
-      const { sent } = await sendTestPush();
-      setStatus(sent ? "Test sent." : "No devices subscribed.");
+      const { sent, error } = await sendTestPush();
+      setStatus(error ?? (sent ? "Test sent." : "No devices subscribed."));
     });
 
   return (

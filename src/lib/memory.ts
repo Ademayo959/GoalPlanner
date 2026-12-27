@@ -83,7 +83,7 @@ export async function buildContext() {
   for (const d of days) {
     const t = byDate.get(d.date) ?? [];
     const done = t.filter((x) => x.done).length;
-    const recovery = d.mode === "recovery" ? " [RECOVERY MODE: wild day, plan cut to one small task]" : "";
+    const recovery = d.day_mode === "recovery" ? " [RECOVERY MODE: wild day, plan cut to one small task]" : "";
     lines.push(`\n${d.date} (${formatDate(d.date, { month: "short" })}): ${done}/${t.length} done${recovery}`);
     for (const x of t) lines.push(`  [${x.done ? "x" : " "}] ${x.title}`);
     if (d.note) lines.push(`  My note: ${d.note}`);

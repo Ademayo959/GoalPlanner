@@ -40,7 +40,7 @@ async function Today() {
   const activeGoals = goals.filter((g) => g.status === "active");
   const done = tasks.filter((t) => t.done).length;
   const firstName = profile.name.split(" ")[0];
-  const recovery = day?.mode === "recovery";
+  const recovery = day?.day_mode === "recovery";
   const hasSuggestions = tasks.some((t) => t.source === "ai" && !t.done);
 
   return (

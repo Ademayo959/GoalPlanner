@@ -28,7 +28,7 @@ export type Habit = {
 export type Day = {
   date: string;
   plan_status: "draft" | "confirmed";
-  mode: "normal" | "recovery";
+  day_mode: "normal" | "recovery";
   note: string;
   summary: string | null;
   checked_in_at: string | null;

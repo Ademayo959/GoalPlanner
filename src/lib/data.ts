@@ -25,10 +25,24 @@ export async function getTasks(date: string): Promise<Task[]> {
   );
 }
 
+/** All tasks in a date range. Paged, because Supabase returns at most 1,000 rows per request. */
 export async function getTasksBetween(from: string, to: string): Promise<Task[]> {
-  return rows(
-    await db().from("tasks").select("*").gte("date", from).lte("date", to).order("date"),
-  );
+  const PAGE = 1000;
+  const all: Task[] = [];
+  for (let offset = 0; ; offset += PAGE) {
+    const page: Task[] = rows(
+      await db()
+        .from("tasks")
+        .select("*")
+        .gte("date", from)
+        .lte("date", to)
+        .order("date")
+        .order("id")
+        .range(offset, offset + PAGE - 1),
+    );
+    all.push(...page);
+    if (page.length < PAGE) return all;
+  }
 }
 
 export async function getDaysBetween(from: string, to: string): Promise<Day[]> {

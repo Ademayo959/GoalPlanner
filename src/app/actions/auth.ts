@@ -2,7 +2,7 @@
 
 import { createHash, timingSafeEqual } from "node:crypto";
 import { cookies } from "next/headers";
-import { redirect } from "next/navigation";
+import { redirect, unstable_rethrow } from "next/navigation";
 import { createSessionToken, SESSION_COOKIE, SESSION_MAX_AGE } from "@/lib/session";
 import { db, must } from "@/lib/supabase";
 
@@ -13,7 +13,17 @@ const hash = (s: string) => createHash("sha256").update(s).digest();
 
 export type LoginState = { error?: string };
 
-export async function login(_prev: LoginState, formData: FormData): Promise<LoginState> {
+export async function login(prev: LoginState, formData: FormData): Promise<LoginState> {
+  try {
+    return await checkPin(formData);
+  } catch (err) {
+    unstable_rethrow(err); // let the success redirect through
+    console.error(err);
+    return { error: "Couldn't reach the database. Check your connection and try again." };
+  }
+}
+
+async function checkPin(formData: FormData): Promise<LoginState> {
   const pin = String(formData.get("pin") ?? "");
   const expected = process.env.APP_PIN;
   if (!expected || !/^\d{4}$/.test(expected)) {

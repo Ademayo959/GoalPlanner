@@ -17,7 +17,7 @@ async function validGoalIds() {
 export async function generatePlan(date: string, { withAi = true } = {}) {
   await ensureDay(date);
   const day = await getDay(date);
-  if (day?.mode === "recovery") return;
+  if (day?.day_mode === "recovery") return;
 
   const [habits, existing, goalIds] = await Promise.all([getHabits(), getTasks(date), validGoalIds()]);
 
@@ -89,8 +89,9 @@ export async function swapTask(taskId: string) {
 /** Wild day: clear everything unfinished and leave one ~10 minute task. */
 export async function startRecovery(date: string) {
   await ensureDay(date);
-  must(await db().from("tasks").delete().eq("date", date).eq("done", false));
   const [task, goalIds] = await Promise.all([suggestRecoveryTask(date), validGoalIds()]);
+  must(await db().from("days").update({ day_mode: "recovery" }).eq("date", date));
+  must(await db().from("tasks").delete().eq("date", date).eq("done", false));
   must(
     await db()
       .from("tasks")
@@ -103,11 +104,10 @@ export async function startRecovery(date: string) {
         sort: 0,
       }),
   );
-  must(await db().from("days").update({ mode: "recovery" }).eq("date", date));
 }
 
 /** Back to a normal day: restores habits and fresh suggestions. */
 export async function endRecovery(date: string) {
-  must(await db().from("days").update({ mode: "normal" }).eq("date", date));
+  must(await db().from("days").update({ day_mode: "normal" }).eq("date", date));
   await generatePlan(date);
 }

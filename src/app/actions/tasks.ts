@@ -3,6 +3,7 @@
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { after } from "next/server";
+import { safe, type Result } from "@/lib/action";
 import { aiConfigured, summarizeDay, summarizeWeek } from "@/lib/ai";
 import { requireAuth } from "@/lib/auth";
 import { weekday, weekStart } from "@/lib/dates";
@@ -11,12 +12,16 @@ import { endRecovery, generatePlan, startRecovery, swapTask } from "@/lib/plan";
 import { db, must } from "@/lib/supabase";
 
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+const ID_RE = /^[0-9a-f-]{36}$/i;
 
 function checkDate(date: string) {
   if (!DATE_RE.test(date)) throw new Error("Invalid date");
 }
+function checkId(id: string | null) {
+  if (id !== null && !ID_RE.test(id)) throw new Error("Invalid id");
+}
 function cleanTitle(title: string) {
-  const t = title.trim().slice(0, 200);
+  const t = String(title ?? "").trim().slice(0, 200);
   if (!t) throw new Error("Title is required");
   return t;
 }
@@ -24,106 +29,114 @@ function refreshAll() {
   revalidatePath("/", "layout");
 }
 
-export async function toggleTask(id: string, done: boolean) {
+export async function toggleTask(id: string, done: boolean): Promise<Result> {
   await requireAuth();
-  must(await db().from("tasks").update({ done }).eq("id", id));
-  refreshAll();
+  return safe(async () => {
+    checkId(id);
+    must(await db().from("tasks").update({ done: Boolean(done) }).eq("id", id));
+    refreshAll();
+  }, "Couldn't save that tick. Try again.");
 }
 
-export async function addTask(date: string, title: string, goalId: string | null) {
+export async function addTask(date: string, title: string, goalId: string | null): Promise<Result> {
   await requireAuth();
-  checkDate(date);
-  await ensureDay(date);
-  must(
-    await db()
-      .from("tasks")
-      .insert({ date, title: cleanTitle(title), goal_id: goalId || null, source: "manual", sort: 100 }),
-  );
-  refreshAll();
+  return safe(async () => {
+    checkDate(date);
+    checkId(goalId || null);
+    await ensureDay(date);
+    must(
+      await db()
+        .from("tasks")
+        .insert({ date, title: cleanTitle(title), goal_id: goalId || null, source: "manual", sort: 100 }),
+    );
+    refreshAll();
+  }, "Couldn't add the task. Try again.");
 }
 
-export async function updateTask(id: string, title: string, goalId: string | null) {
+export async function updateTask(id: string, title: string, goalId: string | null): Promise<Result> {
   await requireAuth();
-  must(await db().from("tasks").update({ title: cleanTitle(title), goal_id: goalId || null }).eq("id", id));
-  refreshAll();
+  return safe(async () => {
+    checkId(id);
+    checkId(goalId || null);
+    must(await db().from("tasks").update({ title: cleanTitle(title), goal_id: goalId || null }).eq("id", id));
+    refreshAll();
+  }, "Couldn't save the task. Try again.");
 }
 
-export async function deleteTask(id: string) {
+export async function deleteTask(id: string): Promise<Result> {
   await requireAuth();
-  must(await db().from("tasks").delete().eq("id", id));
-  refreshAll();
+  return safe(async () => {
+    checkId(id);
+    must(await db().from("tasks").delete().eq("id", id));
+    refreshAll();
+  }, "Couldn't delete the task. Try again.");
 }
 
-export async function generateDayPlan(date: string) {
+export async function generateDayPlan(date: string): Promise<Result> {
   await requireAuth();
-  checkDate(date);
-  try {
+  const res = await safe(async () => {
+    checkDate(date);
     await generatePlan(date);
-  } catch (err) {
-    console.error(err);
-    return { error: "Couldn't reach Gemini. Your habits were added; try again in a minute." };
-  }
+  }, "The coach couldn't plan right now (Gemini may be busy). Your habits were added; try again in a minute.");
   refreshAll();
-  return {};
+  return res;
 }
 
-export async function swapTaskAction(id: string) {
+export async function swapTaskAction(id: string): Promise<Result> {
   await requireAuth();
-  try {
+  const res = await safe(async () => {
+    checkId(id);
     await swapTask(id);
-  } catch (err) {
-    console.error(err);
-    return { error: "Couldn't get another suggestion right now. Try again in a minute." };
-  }
+  }, "Couldn't get another suggestion right now. Try again in a minute.");
   refreshAll();
-  return {};
+  return res;
 }
 
-export async function setRecovery(date: string, on: boolean) {
+export async function setRecovery(date: string, on: boolean): Promise<Result> {
   await requireAuth();
-  checkDate(date);
-  try {
+  const res = await safe(async () => {
+    checkDate(date);
     if (on) await startRecovery(date);
     else await endRecovery(date);
-  } catch (err) {
-    console.error(err);
-    refreshAll();
-    return { error: on ? "Recovery mode is on, but the coach couldn't pick a task." : "Couldn't rebuild the plan. Try again." };
-  }
+  }, on ? "Couldn't switch to recovery mode. Try again." : "Couldn't rebuild the plan. Try again.");
   refreshAll();
-  return {};
+  return res;
 }
 
-export async function confirmPlan(date: string) {
+export async function confirmPlan(date: string): Promise<Result> {
   await requireAuth();
-  checkDate(date);
-  await ensureDay(date);
-  must(await db().from("days").update({ plan_status: "confirmed" }).eq("date", date));
-  refreshAll();
+  return safe(async () => {
+    checkDate(date);
+    await ensureDay(date);
+    must(await db().from("days").update({ plan_status: "confirmed" }).eq("date", date));
+    refreshAll();
+  }, "Couldn't lock in the plan. Try again.");
 }
 
 /** End-of-day check-in. Saves the note, writes the AI summary in the background, then goes to tomorrow's plan. */
-export async function checkIn(date: string, note: string) {
+export async function checkIn(date: string, note: string): Promise<Result> {
   await requireAuth();
-  checkDate(date);
-  await ensureDay(date);
-  must(
-    await db()
-      .from("days")
-      .update({ note: note.trim().slice(0, 2000), checked_in_at: new Date().toISOString() })
-      .eq("date", date),
-  );
-
-  if (aiConfigured()) {
-    after(async () => {
-      try {
-        await summarizeDay(date);
-        if (weekday(date) === 0) await summarizeWeek(weekStart(date));
-      } catch (err) {
-        console.error("Summary failed", err);
-      }
-    });
-  }
-  refreshAll();
+  const res = await safe(async () => {
+    checkDate(date);
+    await ensureDay(date);
+    must(
+      await db()
+        .from("days")
+        .update({ note: String(note ?? "").trim().slice(0, 2000), checked_in_at: new Date().toISOString() })
+        .eq("date", date),
+    );
+    if (aiConfigured()) {
+      after(async () => {
+        try {
+          await summarizeDay(date);
+          if (weekday(date) === 0) await summarizeWeek(weekStart(date));
+        } catch (err) {
+          console.error("Summary failed", err);
+        }
+      });
+    }
+    refreshAll();
+  }, "Couldn't save your check-in. Try again.");
+  if (res.error) return res;
   redirect("/plan");
 }

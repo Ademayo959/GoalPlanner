@@ -27,21 +27,26 @@ export function TaskList({ date, tasks, goals, checkable = true, showReasons = f
       : state.filter((t) => t.id !== op.id),
   );
   const [, startTransition] = useTransition();
+  const [error, setError] = useState<string>();
   const goalTitle = new Map(goals.map((g) => [g.id, g.title]));
 
+  // Optimistic: the change shows instantly and rolls back by itself if the save fails.
   const onToggle = (t: Task) =>
     startTransition(async () => {
+      setError(undefined);
       apply({ type: "toggle", id: t.id, done: !t.done });
-      await toggleTask(t.id, !t.done);
+      setError((await toggleTask(t.id, !t.done)).error);
     });
   const onDelete = (t: Task) =>
     startTransition(async () => {
+      setError(undefined);
       apply({ type: "delete", id: t.id });
-      await deleteTask(t.id);
+      setError((await deleteTask(t.id)).error);
     });
 
   return (
     <div className="space-y-3">
+      {error && <p className="rounded-xl bg-danger/10 px-3 py-2 text-sm text-danger">{error}</p>}
       {optimistic.length > 0 && (
         <div className="overflow-hidden rounded-2xl border border-line bg-surface shadow-card">
           {optimistic.map((t, i) => (
@@ -91,6 +96,7 @@ function TaskRow({
   const [pending, startTransition] = useTransition();
   const [swapping, startSwap] = useTransition();
   const [swapError, setSwapError] = useState<string>();
+  const [editError, setEditError] = useState<string>();
   const border = first ? "" : "border-t border-line";
   const onSwap = () =>
     startSwap(async () => {
@@ -106,13 +112,15 @@ function TaskRow({
         onSubmit={(e) => {
           e.preventDefault();
           startTransition(async () => {
-            await updateTask(task.id, title, goalId || null);
-            setEditing(false);
+            const res = await updateTask(task.id, title, goalId || null);
+            setEditError(res.error);
+            if (!res.error) setEditing(false);
           });
         }}
       >
         <TitleInput value={title} onChange={setTitle} />
         <GoalSelect goals={goals} value={goalId} onChange={setGoalId} />
+        {editError && <p className="text-sm text-danger">{editError}</p>}
         <div className="flex justify-end gap-2">
           <button type="button" className="btn-ghost" onClick={() => setEditing(false)}>
             Cancel
@@ -189,6 +197,7 @@ function AddTask({ date, goals }: { date: string; goals: GoalOption[] }) {
   const [open, setOpen] = useState(false);
   const [title, setTitle] = useState("");
   const [goalId, setGoalId] = useState("");
+  const [error, setError] = useState<string>();
   const [pending, startTransition] = useTransition();
 
   if (!open) {
@@ -208,7 +217,9 @@ function AddTask({ date, goals }: { date: string; goals: GoalOption[] }) {
       onSubmit={(e) => {
         e.preventDefault();
         startTransition(async () => {
-          await addTask(date, title, goalId || null);
+          const res = await addTask(date, title, goalId || null);
+          setError(res.error);
+          if (res.error) return;
           setTitle("");
           setGoalId("");
           setOpen(false);
@@ -217,6 +228,7 @@ function AddTask({ date, goals }: { date: string; goals: GoalOption[] }) {
     >
       <TitleInput value={title} onChange={setTitle} />
       <GoalSelect goals={goals} value={goalId} onChange={setGoalId} />
+      {error && <p className="text-sm text-danger">{error}</p>}
       <div className="flex justify-end gap-2">
         <button type="button" className="btn-ghost" onClick={() => setOpen(false)}>
           Cancel

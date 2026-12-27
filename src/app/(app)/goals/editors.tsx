@@ -39,9 +39,15 @@ export function GoalsEditor({
 }) {
   const [editing, setEditing] = useState<string | "new" | null>(null);
   const [, startTransition] = useTransition();
+  const [error, setError] = useState<string>();
+  const move = (id: string, dir: "up" | "down") =>
+    startTransition(async () => {
+      setError((await moveGoal(id, dir)).error);
+    });
 
   return (
     <div className="space-y-2">
+      {error && <p className="text-sm text-danger">{error}</p>}
       {goals.length === 0 && editing !== "new" && emptyHint && <p className="px-1 text-sm text-muted">{emptyHint}</p>}
       {goals.map((g, i) => {
         if (editing === g.id) return <GoalForm key={g.id} goal={g} horizon={horizon} onDone={() => setEditing(null)} />;
@@ -73,7 +79,7 @@ export function GoalsEditor({
               {ranked && goals.length > 1 && (
                 <>
                   <button
-                    onClick={() => startTransition(() => moveGoal(g.id, "up"))}
+                    onClick={() => move(g.id, "up")}
                     disabled={i === 0}
                     className="icon-btn disabled:opacity-20"
                     aria-label="Higher priority"
@@ -81,7 +87,7 @@ export function GoalsEditor({
                     <ChevronUp size={16} />
                   </button>
                   <button
-                    onClick={() => startTransition(() => moveGoal(g.id, "down"))}
+                    onClick={() => move(g.id, "down")}
                     disabled={i === goals.length - 1}
                     className="icon-btn disabled:opacity-20"
                     aria-label="Lower priority"
@@ -105,15 +111,16 @@ export function GoalsEditor({
 
 function GoalForm({ goal, horizon, onDone }: { goal?: Goal; horizon: GoalHorizon; onDone: () => void }) {
   const [pending, startTransition] = useTransition();
+  const [error, setError] = useState<string>();
+  const finish = (res: { error?: string }) => (res.error ? setError(res.error) : onDone());
   return (
     <form
       className="card space-y-3"
-      action={(fd) =>
-        startTransition(async () => {
-          await saveGoal(fd);
-          onDone();
-        })
-      }
+      onSubmit={(e) => {
+        e.preventDefault();
+        const fd = new FormData(e.currentTarget);
+        startTransition(async () => finish(await saveGoal(fd)));
+      }}
     >
       {goal && <input type="hidden" name="id" value={goal.id} />}
       <Field label="Goal">
@@ -156,6 +163,7 @@ function GoalForm({ goal, horizon, onDone }: { goal?: Goal; horizon: GoalHorizon
           <option value="done">Done</option>
         </select>
       </Field>
+      {error && <p className="text-sm text-danger">{error}</p>}
       <FormButtons
         pending={pending}
         onCancel={onDone}
@@ -163,10 +171,7 @@ function GoalForm({ goal, horizon, onDone }: { goal?: Goal; horizon: GoalHorizon
           goal
             ? () => {
                 if (confirm(`Delete "${goal.title}"? Tasks linked to it stay but lose the link.`))
-                  startTransition(async () => {
-                    await deleteGoal(goal.id);
-                    onDone();
-                  });
+                  startTransition(async () => finish(await deleteGoal(goal.id)));
               }
             : undefined
         }
@@ -225,16 +230,17 @@ function HabitForm({ habit, goals, onDone }: { habit?: Habit; goals: { id: strin
   const [pending, startTransition] = useTransition();
   const [days, setDays] = useState<number[]>(habit?.days_of_week ?? [0, 1, 2, 3, 4, 5, 6]);
   const toggleDay = (d: number) => setDays((cur) => (cur.includes(d) ? cur.filter((x) => x !== d) : [...cur, d]));
+  const [error, setError] = useState<string>();
+  const finish = (res: { error?: string }) => (res.error ? setError(res.error) : onDone());
 
   return (
     <form
       className="card space-y-3"
-      action={(fd) =>
-        startTransition(async () => {
-          await saveHabit(fd);
-          onDone();
-        })
-      }
+      onSubmit={(e) => {
+        e.preventDefault();
+        const fd = new FormData(e.currentTarget);
+        startTransition(async () => finish(await saveHabit(fd)));
+      }}
     >
       {habit && <input type="hidden" name="id" value={habit.id} />}
       {days.map((d) => (
@@ -274,6 +280,7 @@ function HabitForm({ habit, goals, onDone }: { habit?: Habit; goals: { id: strin
           Active
         </label>
       )}
+      {error && <p className="text-sm text-danger">{error}</p>}
       <FormButtons
         pending={pending}
         onCancel={onDone}
@@ -281,10 +288,7 @@ function HabitForm({ habit, goals, onDone }: { habit?: Habit; goals: { id: strin
           habit
             ? () => {
                 if (confirm(`Delete "${habit.title}"?`))
-                  startTransition(async () => {
-                    await deleteHabit(habit.id);
-                    onDone();
-                  });
+                  startTransition(async () => finish(await deleteHabit(habit.id)));
               }
             : undefined
         }
