@@ -355,6 +355,70 @@ the listing says one (else null), "summary" (one plain sentence on what it is an
   return (parsed.picks ?? []).filter((p) => Number.isInteger(p.n) && p.n >= 0 && p.n < candidates.length).slice(0, 8);
 }
 
+// ---------- LinkedIn ----------
+
+const LINKEDIN_VOICE = `Write as Mayowa, in first person, the way he'd actually write: short, casual, human, specific.
+- Plain sentences and short paragraphs. Concrete details (what he built, numbers, what went wrong, what he learned).
+- Never use: "thrilled", "excited to announce", "humbled", "delighted", "journey", "game-changer", "leverage",
+  "in today's fast-paced world", em dashes, emoji, or a wall of hashtags. At most 3 relevant hashtags on the last line, or none.
+- No bragging and no false modesty. Credit people who helped. It's fine to end with a short question.
+- Don't mention his CGPA or grades unless the brief asks for it.
+- Output only the text, no quotes or labels.`;
+
+export type LinkedInBrief =
+  | { kind: "post"; topic: string; brief: string; record?: string }
+  | { kind: "connect"; name: string; role: string; brief: string };
+
+/** Drafts a LinkedIn post or connection note in Mayowa's voice, from his real record. */
+export async function draftLinkedIn(b: LinkedInBrief) {
+  const context = await buildContext();
+  const task =
+    b.kind === "post"
+      ? `Draft a LinkedIn post. Type: ${b.topic}.
+What happened, in his words: ${b.brief || "(nothing extra)"}
+${b.record ? `From his record: ${b.record}` : ""}
+Keep it under 1,200 characters, with a strong first line (LinkedIn cuts off after about 2 lines).`
+      : `Draft a LinkedIn connection request note to ${b.name}${b.role ? ` (${b.role})` : ""}.
+Why he wants to connect, in his words: ${b.brief || "(not given)"}
+Rules for the note: under 280 characters (LinkedIn's limit is 300, and free accounts often get 200, so under 200 is best).
+Say who he is in a few words, one specific reason he's reaching out, and an easy close. No pitch, no asking for a job.`;
+  const res = await generate(
+    {
+      contents: `${context}\n\n## TASK\n${task}`,
+      config: { systemInstruction: `${PERSONA}\n\n${LINKEDIN_VOICE}` },
+    },
+    { fast: true },
+  );
+  return cleanDraft(res.text ?? "");
+}
+
+/** Rewrites a draft following a short instruction ("make it shorter", "mention VoteLive"). */
+export async function reviseLinkedIn(kind: "post" | "connect", current: string, instruction: string) {
+  const res = await generate(
+    {
+      contents: `Here is a LinkedIn ${kind === "post" ? "post" : "connection note"} draft:
+
+${current}
+
+Change it like this: ${instruction}
+Keep everything else the same unless the change needs it.${kind === "connect" ? " Stay under 280 characters." : ""}
+Output only the new text.`,
+      config: { systemInstruction: LINKEDIN_VOICE },
+    },
+    { fast: true },
+  );
+  return cleanDraft(res.text ?? "");
+}
+
+function cleanDraft(text: string) {
+  return text
+    .trim()
+    .replace(/^["']|["']$/g, "")
+    .replace(/\*\*(.+?)\*\*/g, "$1")
+    .replace(/\s+—\s+/g, ", ")
+    .trim();
+}
+
 const MOTIVATION_FALLBACK = [
   "Small things count. One focused step today is still a step.",
   "You don't need a perfect day. You need to show up for the next ten minutes.",

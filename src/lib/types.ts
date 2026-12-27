@@ -90,3 +90,14 @@ export type Opportunity = {
   applied_at: string | null;
   created_at: string;
 };
+
+export type Draft = {
+  id: string;
+  kind: "post" | "connect";
+  topic: string;
+  brief: string;
+  content: string;
+  status: "draft" | "shared";
+  shared_at: string | null;
+  created_at: string;
+};

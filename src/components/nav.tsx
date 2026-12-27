@@ -2,12 +2,13 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { BarChart3, Briefcase, CalendarCheck, MessageCircle, Target, User } from "lucide-react";
+import { BarChart3, Briefcase, CalendarCheck, MessageCircle, PenLine, Target, User } from "lucide-react";
 
 const ITEMS = [
   { href: "/", label: "Today", icon: CalendarCheck, match: ["/", "/checkin", "/plan"] },
   { href: "/goals", label: "Goals", icon: Target },
   { href: "/opportunities", label: "Apply", icon: Briefcase },
+  { href: "/linkedin", label: "Post", icon: PenLine },
   { href: "/progress", label: "Progress", icon: BarChart3 },
   { href: "/chat", label: "Coach", icon: MessageCircle },
   // On phones, Me is the icon at the top of Today instead of a tab.
@@ -33,11 +34,11 @@ export function BottomNav() {
             <li key={item.href} className="flex-1">
               <Link
                 href={item.href}
-                className={`flex flex-col items-center gap-0.5 rounded-xl py-2 text-[11px] font-medium transition ${
+                className={`flex flex-col items-center gap-0.5 rounded-xl py-2 text-[10.5px] font-medium transition ${
                   active ? "bg-surface-2 text-fg" : "text-muted"
                 }`}
               >
-                <Icon size={21} strokeWidth={active ? 2.2 : 1.7} />
+                <Icon size={20} strokeWidth={active ? 2.2 : 1.7} />
                 {item.label}
               </Link>
             </li>

@@ -10,7 +10,7 @@ select cron.schedule(
   'goalhelper-tick',
   '*/10 * * * *',
   $$ select net.http_get(
-       url := 'https://YOUR-APP.vercel.app/api/cron/tick',
+       url := 'https://goalplanner-one.vercel.app/api/cron/tick',
        headers := jsonb_build_object('Authorization', 'Bearer YOUR_CRON_SECRET'),
        timeout_milliseconds := 60000
      ) $$

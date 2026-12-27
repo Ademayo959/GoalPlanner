@@ -22,7 +22,7 @@ export async function buildContext() {
   const from30 = addDays(today, -30);
   const from7 = addDays(today, -7);
 
-  const [profile, goals, habits, memories, weeks, days, tasks, opps] = await Promise.all([
+  const [profile, goals, habits, memories, weeks, days, tasks, opps, posts] = await Promise.all([
     getProfile(),
     getGoals(),
     getHabits(),
@@ -38,6 +38,15 @@ export async function buildContext() {
       .order("created_at", { ascending: false })
       .limit(25)
       .then((r) => (r.error ? [] : rows<Pick<Opportunity, "id" | "title" | "status" | "deadline">>(r))),
+    // Recently shared LinkedIn posts, so drafts don't repeat themselves.
+    db()
+      .from("drafts")
+      .select("content, shared_at")
+      .eq("kind", "post")
+      .eq("status", "shared")
+      .order("shared_at", { ascending: false })
+      .limit(5)
+      .then((r) => (r.error ? [] : rows<{ content: string; shared_at: string }>(r))),
   ]);
 
   const goalTitle = new Map(goals.map((g) => [g.id, g.title]));
@@ -82,6 +91,11 @@ export async function buildContext() {
   if (opps.length) {
     lines.push("\n## OPPORTUNITIES");
     for (const o of opps) lines.push(`- (${o.status}) ${o.title}${o.deadline ? ` | deadline ${o.deadline}` : ""}`);
+  }
+
+  if (posts.length) {
+    lines.push("\n## RECENT LINKEDIN POSTS");
+    for (const p of posts) lines.push(`- ${p.shared_at.slice(0, 10)}: ${p.content.slice(0, 160).replace(/\s+/g, " ")}…`);
   }
 
   lines.push("\n## THINGS I'VE TOLD YOU TO REMEMBER");
