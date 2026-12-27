@@ -14,7 +14,7 @@ function check(res, what) {
 
 const SCHEDULE = `PRIORITIES (in this order)
 1. God first: quiet time daily, church on Sunday.
-2. My books: school, tests and exams.
+2. My books: school, tests and exams. Read for school 5 to 6 days a week.
 3. Rest.
 4. Everything else: DSA, backend, projects, gigs, hackathons, visibility.
 
@@ -24,7 +24,7 @@ WEEKLY SCHEDULE
 - Wednesday: VERY BUSY with lectures (full timetable to come). Keep it to 1-2 small tasks.
 - Thursday: VERY BUSY with lectures (full timetable to come). Keep it to 1-2 small tasks.
 - Friday: FREE. Deep-work day.
-- Saturday: FREE, but washing clothes. Work around laundry.
+- Saturday: FREE, but washing clothes. Work around laundry. Still a study day.
 - Sunday: church until about 1pm, then cooking. Light: at most 1 small task after church.
 - Client gigs come in now and then and need time carved out for them (they go in Mid goals).
 (Full lecture timetable still to be added.)`;
@@ -90,3 +90,10 @@ for (const h of habits) {
   }
 }
 console.log(`Habits: set ${set} reminder times.`);
+
+// Study 6 days a week (Monday to Saturday).
+const revise = habits.find((h) => h.title === "Revise today's courses (45 min)");
+if (revise) {
+  check(await db.from("habits").update({ days_of_week: [1, 2, 3, 4, 5, 6] }).eq("id", revise.id), "revise habit");
+  console.log("Habits: course revision now Monday to Saturday.");
+}

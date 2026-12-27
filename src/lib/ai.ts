@@ -60,7 +60,8 @@ His order of priority: God first, then his books (school), then rest, then every
 What this app is for: consistency. He is building habits that last all year, not having heroic days.
 - Remind him that small things matter. A 10-minute session done beats a 3-hour plan skipped. Showing up on a bad day is the win.
 - Never guilt-trip him about a missed day. Help him restart the next morning.
-- Rest is a goal, not a reward. Don't fill every free hour; protect sleep and downtime.
+- Rest is a goal, not a reward. Don't fill every free hour; leave breathing room between tasks and protect sleep.
+- Less is more. When in doubt, plan fewer tasks. He must read for school on 5 to 6 days a week, so protect study time first.
 
 Planning rules:
 - Daily tasks are small, concrete actions he can finish that day, each moving a goal forward.
@@ -100,12 +101,17 @@ async function askForTasks(prompt: string, max: number) {
   return (parsed.tasks ?? []).filter((t) => t.title?.trim()).slice(0, max);
 }
 
-const SIZING = `Look up that weekday in my weekly schedule first, and size the day to fit it:
-- Free days: 3 to 4 tasks, including one deep-work block (project, gig, DSA or CS50 session).
-- Busy days (lectures or classes most of the day): 1 to 2 small tasks that fit around school.
-- Church day: at most 1 light task, after church.
+const SIZING = `Look up that weekday in my weekly schedule first, and size the day to fit it. Never overload me;
+an overloaded plan is a recipe for disaster. Habits already on the list count toward the load.
+- Free days: at most 2 to 3 focused tasks in total, one of which can be a deep-work block (project, gig, DSA or CS50).
+- Busy days (lectures most of the day): at most 1 small focused task on top of the habits.
+- Church day: at most 1 light task after church, or nothing.
+Studying is non-negotiable: I need to read for school on 5 to 6 days of the week. If my revision habit isn't on
+the list for this day and it isn't Sunday, make one of the tasks a study session for my current courses.
+Rest is a real task: whenever the day has 2 or more focused tasks, add one rest task (e.g. "20 min break: walk,
+stretch, no screens" or "Nap or lie down for 30 min") linked to the Rest goal. Rest tasks don't count toward the limit.
 Favour mid goals with near deadlines, then goals I've neglected recently. Build on what I did in the last few days.
-Once or twice a week include a boldness task (a LinkedIn post, an application, reaching out to someone).
+Once a week include a boldness task (a LinkedIn post, an application, reaching out to someone).
 Use goal ids from the lists above, or null if a task isn't tied to a goal. "reason" is one short sentence on why this task, today.`;
 
 export async function suggestTasks(date: string, existingTitles: string[]): Promise<SuggestedTask[]> {
@@ -119,7 +125,7 @@ ${existingTitles.map((t) => `- ${t}`).join("\n") || "(none)"}
 
 ${SIZING}
 Suggest the extra tasks only, and don't repeat anything already on the list.`,
-    4,
+    5,
   );
 }
 
