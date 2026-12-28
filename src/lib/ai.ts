@@ -360,10 +360,13 @@ the listing says one (else null), "summary" (one plain sentence on what it is an
 const LINKEDIN_VOICE = `Write as Mayowa, in first person, the way he'd actually write: short, casual, human, specific.
 - Plain sentences and short paragraphs. Concrete details (what he built, numbers, what went wrong, what he learned).
 - Never use: "thrilled", "excited to announce", "humbled", "delighted", "journey", "game-changer", "leverage",
-  "in today's fast-paced world", em dashes, emoji, or a wall of hashtags. At most 3 relevant hashtags on the last line, or none.
+  "in today's fast-paced world", em dashes, emoji, or a wall of hashtags. At most 3 relevant hashtags (written like #BuildingInPublic) on the last line, or none.
 - No bragging and no false modesty. Credit people who helped. It's fine to end with a short question.
 - Don't mention his CGPA or grades unless the brief asks for it.
-- Output only the text, no quotes or labels.`;
+- Facts: only state what's in his brief or in the record item he picked. Don't pull other facts from his profile into it,
+  don't link unrelated things, and never invent numbers, people, nominations or thank-yous he didn't mention.
+  If a detail would help but isn't given, leave it out.
+- Output only the text, no quotes, labels or bullet points.`;
 
 export type LinkedInBrief =
   | { kind: "post"; topic: string; brief: string; record?: string }
@@ -380,7 +383,7 @@ ${b.record ? `From his record: ${b.record}` : ""}
 Keep it under 1,200 characters, with a strong first line (LinkedIn cuts off after about 2 lines).`
       : `Draft a LinkedIn connection request note to ${b.name}${b.role ? ` (${b.role})` : ""}.
 Why he wants to connect, in his words: ${b.brief || "(not given)"}
-Rules for the note: under 280 characters (LinkedIn's limit is 300, and free accounts often get 200, so under 200 is best).
+Rules for the note: aim for under 200 characters, never over 280 (free LinkedIn accounts are often limited to 200).
 Say who he is in a few words, one specific reason he's reaching out, and an easy close. No pitch, no asking for a job.`;
   const res = await generate(
     {
@@ -414,6 +417,7 @@ function cleanDraft(text: string) {
   return text
     .trim()
     .replace(/^["']|["']$/g, "")
+    .replace(/^\s*[-*•]\s+/gm, "")
     .replace(/\*\*(.+?)\*\*/g, "$1")
     .replace(/\s+—\s+/g, ", ")
     .trim();
