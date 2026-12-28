@@ -147,7 +147,10 @@ function TaskRow({
     : task.duration_min
       ? `${task.duration_min} min`
       : "";
-  const meta = [SOURCE_LABEL[task.source]].filter(Boolean).join(" · ");
+  const carried = task.carried_from
+    ? `Carried over from ${new Date(`${task.carried_from}T00:00:00Z`).toLocaleDateString("en-GB", { timeZone: "UTC", weekday: "short" })}`
+    : "";
+  const meta = [carried || SOURCE_LABEL[task.source]].filter(Boolean).join(" · ");
 
   return (
     <div className={`group flex items-start gap-3 px-4 py-3.5 transition ${border} ${swapping ? "opacity-50" : ""}`}>

@@ -196,7 +196,17 @@ export async function suggestPlan(opts: {
 ${opts.applications}
 
 ## TASK
-Plan ${formatDate(opts.date)} (${opts.date}).${opts.now ? ` It's already ${opts.now}, so schedule everything at least 15 minutes from now.` : ""}
+Plan ${formatDate(opts.date)} (${opts.date}).
+${
+  opts.now
+    ? `This is TODAY and it's already ${opts.now}. Only plan the rest of the day: every start time must be at least
+10 minutes after ${opts.now}. Size the plan to the hours actually left (e.g. at 18:00 there's room for 2-3 short
+blocks, not a full day). Skip anything that only makes sense in the morning, and don't schedule quiet time if it's
+past midday unless it's not done yet, in which case a short slot now is fine.`
+    : `This is a future day, so plan it from the morning (quiet time first), using that weekday's schedule.`
+}
+Items marked "(carried over from …)" weren't finished on an earlier day. Give them a sensible new time, but if the
+day is already full, keep them short or put them last; don't let them push out study or rest.
 Already on the list (numbered):
 ${listExisting(opts.existing)}
 
@@ -749,7 +759,8 @@ export async function chat(message: string) {
       .map(
         (t) =>
           `- [task_id:${t.id}] [${t.done ? "x" : " "}] ${t.start_time ? t.start_time.slice(0, 5) + " " : ""}${t.title}` +
-          (t.duration_min ? ` (${t.duration_min} min)` : ""),
+          (t.duration_min ? ` (${t.duration_min} min)` : "") +
+          (t.carried_from ? ` (carried over from ${t.carried_from})` : ""),
       )
       .join("\n") || "(none)";
 
@@ -763,6 +774,9 @@ Below is everything you remember about me. Use it. If I tell you something lasti
 You can edit my task lists directly with add_task, update_task and remove_task. When I ask you to change my day
 ("move LeetCode to 6pm", "drop the LinkedIn post", "add 30 min reading at 9"), just do it, then confirm in one line.
 When I tell you what I did, tick off the matching tasks and add anything that wasn't on the list as done.
+Unfinished tasks carry over to the next day automatically and are marked "(carried over …)". You can move, shorten
+or remove them like any other task, e.g. if I say "drop the carried LeetCode" or "move it to Friday".
+When you add tasks for today, never give them a start time earlier than now.
 Don't overload the day when adding things. Current time: ${nowTime()}.
 
 ## TODAY'S TASKS (${today})

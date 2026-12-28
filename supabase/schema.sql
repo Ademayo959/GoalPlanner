@@ -220,3 +220,9 @@ grant select, insert, update, delete on drafts to service_role;
 revoke all on drafts from anon, authenticated;
 
 notify pgrst, 'reload schema';
+
+-- ---------- 006: carry-over ----------
+alter table tasks add column if not exists carried_from date;
+alter table tasks add column if not exists carried_to date;
+
+notify pgrst, 'reload schema';

@@ -54,6 +54,10 @@ export type Task = {
   duration_min: number | null;
   link: string | null;
   opportunity_id: string | null;
+  /** Set on a task that was carried over from an earlier day. */
+  carried_from?: string | null;
+  /** Set on the original once it has been carried to a later day. */
+  carried_to?: string | null;
 };
 
 export type Memory = {

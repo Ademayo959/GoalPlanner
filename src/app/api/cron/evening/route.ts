@@ -1,7 +1,7 @@
 import { aiConfigured, summarizeDay } from "@/lib/ai";
 import { addDays, todayStr } from "@/lib/dates";
 import { getDay, getTasks } from "@/lib/data";
-import { generatePlan } from "@/lib/plan";
+import { carryOver, generatePlan } from "@/lib/plan";
 import { fillMissingDeadlines, topUpOpportunities } from "@/lib/opportunities";
 import { sendPush } from "@/lib/push";
 import { getDailyVerse } from "@/lib/verse";
@@ -52,7 +52,15 @@ export async function GET(request: Request) {
   }
 
   try {
-    const existing = await getTasks(tomorrow);
+    const carried = await carryOver(tomorrow);
+    if (carried) log.push(`carried ${carried} to tomorrow`);
+  } catch (err) {
+    console.error(err);
+    log.push("carry-over failed");
+  }
+
+  try {
+    const existing = (await getTasks(tomorrow)).filter((t) => !t.carried_from);
     if (!existing.length) {
       await generatePlan(tomorrow);
       log.push("drafted tomorrow");

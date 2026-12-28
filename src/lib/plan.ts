@@ -1,12 +1,19 @@
 import "server-only";
 import { aiConfigured, suggestPlan, suggestRecoveryTask, suggestReplacement } from "./ai";
-import { nowTime, todayStr, weekday, weekStart, addDays } from "./dates";
+import { addDays, nowTime, todayStr, weekday, weekStart, zonedTime } from "./dates";
 import { ensureDay, getDay, getGoals, getHabits, getTasks } from "./data";
 import { getOpenOpportunities } from "./opportunities";
 import { db, must, rows } from "./supabase";
 import type { Task } from "./types";
 
 export const APPLICATIONS_PER_WEEK = 2;
+
+/** "14:50" + 10 -> "15:00" (caps at 23:59). */
+function addMinutes(time: string, mins: number) {
+  const [h, m] = time.split(":").map(Number);
+  const total = Math.min(23 * 60 + 59, h * 60 + m + mins);
+  return `${String(Math.floor(total / 60)).padStart(2, "0")}:${String(total % 60).padStart(2, "0")}`;
+}
 
 async function validGoalIds() {
   return new Set((await getGoals()).map((g) => g.id));
@@ -23,7 +30,19 @@ export async function applicationsThisWeek(date: string) {
       .gte("date", from)
       .lte("date", addDays(from, 6)),
   );
-  return { done: list.filter((t) => t.done).length, planned: list.length, list };
+  // Also count opportunities marked "Applied" directly on the Apply tab without a task this week.
+  const taskOpps = new Set(list.map((t) => t.opportunity_id));
+  const direct: { id: string }[] = rows(
+    await db()
+      .from("opportunities")
+      .select("id")
+      .eq("status", "applied")
+      .gte("applied_at", zonedTime(from, "00:00").toISOString())
+      .lt("applied_at", zonedTime(addDays(from, 7), "00:00").toISOString()),
+  );
+  const extra = direct.filter((o) => !taskOpps.has(o.id)).length;
+  const done = list.filter((t) => t.done).length + extra;
+  return { done, planned: list.length + extra, list };
 }
 
 /** Text block telling the planner how the weekly application target stands. */
@@ -49,6 +68,46 @@ async function applicationsBrief(date: string, alreadyToday: boolean) {
   return { text: lines.join("\n"), allowedIds: new Set(unscheduled.map((o) => o.id)), url: new Map(open.map((o) => [o.id, o.url])) };
 }
 
+const REST_RE = /\b(rest|break|nap|walk|stretch|lie down|comics)\b/i;
+
+/**
+ * Copies unfinished tasks from the previous day onto `date` (once each).
+ * Habits come back by themselves and rest blocks aren't worth carrying, so both are skipped.
+ * The original stays as "not done" for the record. Returns how many were carried.
+ */
+export async function carryOver(date: string) {
+  const from = addDays(date, -1);
+  const prev = await getDay(from);
+  if (prev?.day_mode === "recovery") return 0; // a wild day's leftovers were cleared on purpose
+  const leftovers = (await getTasks(from)).filter(
+    (t) => !t.done && !t.habit_id && !t.carried_to && !REST_RE.test(t.title),
+  );
+  if (!leftovers.length) return 0;
+  await ensureDay(date);
+  must(
+    await db()
+      .from("tasks")
+      .insert(
+        leftovers.map((t, i) => ({
+          date,
+          title: t.title,
+          goal_id: t.goal_id,
+          // Manual source so a regenerate keeps it; the coach can still move or remove it.
+          source: "manual",
+          reason: t.reason,
+          sort: 40 + i,
+          start_time: null, // re-timed by the planner to fit the new day
+          duration_min: t.duration_min,
+          link: t.link,
+          opportunity_id: t.opportunity_id,
+          carried_from: from,
+        })),
+      ),
+  );
+  must(await db().from("tasks").update({ carried_to: date }).in("id", leftovers.map((t) => t.id)));
+  return leftovers.length;
+}
+
 const byTime = (a: { start_time: string | null }, b: { start_time: string | null }) =>
   (a.start_time ?? "99").localeCompare(b.start_time ?? "99");
 
@@ -59,8 +118,9 @@ const byTime = (a: { start_time: string | null }, b: { start_time: string | null
  */
 export async function generatePlan(date: string, { withAi = true } = {}) {
   await ensureDay(date);
-  const [day, habits, existing, goalIds] = await Promise.all([getDay(date), getHabits(), getTasks(date), validGoalIds()]);
-  if (day?.day_mode === "recovery") return;
+  if ((await getDay(date))?.day_mode === "recovery") return;
+  await carryOver(date);
+  const [habits, existing, goalIds] = await Promise.all([getHabits(), getTasks(date), validGoalIds()]);
 
   const haveHabit = new Set(existing.map((t) => t.habit_id).filter(Boolean));
   const wd = weekday(date);
@@ -83,24 +143,37 @@ export async function generatePlan(date: string, { withAi = true } = {}) {
   const staleAi = existing.filter((t) => t.source === "ai" && !t.done && !t.opportunity_id);
   const kept = [...existing.filter((t) => !staleAi.includes(t)), ...inserted].sort(byTime);
   // Manual tasks with a time, and anything done, are fixed. The rest can be re-timed.
-  const fixed = (t: Task) => t.done || (t.source === "manual" && Boolean(t.start_time));
+  const fixed = (t: Task) => t.done || (t.source === "manual" && Boolean(t.start_time) && !t.carried_from);
   const isToday = date === todayStr();
   const apps = await applicationsBrief(date, kept.some((t) => t.opportunity_id));
 
+  const now = isToday ? nowTime() : null;
   const plan = await suggestPlan({
     date,
-    existing: kept.map((t) => ({ title: t.title, start_time: t.start_time, duration_min: t.duration_min, fixed: fixed(t) })),
+    existing: kept.map((t) => ({
+      title: t.carried_from ? `${t.title} (carried over from ${t.carried_from})` : t.title,
+      start_time: t.start_time,
+      duration_min: t.duration_min,
+      fixed: fixed(t),
+    })),
     applications: apps.text,
-    now: isToday ? nowTime() : null,
+    now,
   });
 
   // Only touch the database once the plan is back, so a failed call never leaves a half-empty day.
   if (staleAi.length) must(await db().from("tasks").delete().in("id", staleAi.map((t) => t.id)));
 
+  // Today's plan runs from now onwards. Anything the model put in the past gets no time.
+  const earliest = now ? addMinutes(now, 10) : null;
+  const inPast = (time: string | null) => Boolean(earliest && time && time.slice(0, 5) < earliest);
+  plan.tasks.forEach((t) => {
+    if (inPast(t.start_time)) t.start_time = null;
+  });
+
   await Promise.all(
     plan.existing.map(async (e) => {
       const t = kept[e.n];
-      if (!t || fixed(t) || !e.start_time) return;
+      if (!t || fixed(t) || !e.start_time || inPast(e.start_time)) return;
       must(await db().from("tasks").update({ start_time: e.start_time, duration_min: e.duration_min }).eq("id", t.id));
     }),
   );

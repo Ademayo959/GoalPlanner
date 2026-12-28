@@ -9,7 +9,7 @@ import { QuickChat, RecoveryToggle } from "@/components/today-tools";
 import { PageHeader, ProgressBar, Skeleton } from "@/components/ui";
 import { formatDate, TIMEZONE, todayStr } from "@/lib/dates";
 import { getDay, getGoals, getProfile, getTasks } from "@/lib/data";
-import { applicationsThisWeek, APPLICATIONS_PER_WEEK } from "@/lib/plan";
+import { applicationsThisWeek, APPLICATIONS_PER_WEEK, carryOver } from "@/lib/plan";
 
 export default function TodayPage() {
   return (
@@ -38,6 +38,8 @@ function greeting() {
 async function Today() {
   await connection();
   const date = todayStr();
+  // Bring in yesterday's unfinished tasks. Safe to run on every load; each task is only carried once.
+  await carryOver(date).catch((err) => console.error("Carry-over failed", err));
   const [day, tasks, goals, profile, apps] = await Promise.all([
     getDay(date),
     getTasks(date),
@@ -125,7 +127,8 @@ async function Today() {
             Applications this week
           </span>
           <span className="tabular-nums text-muted">
-            {apps.done}/{APPLICATIONS_PER_WEEK} done{apps.planned > apps.done ? ` · ${apps.planned - apps.done} planned` : ""}
+            {apps.done}/{APPLICATIONS_PER_WEEK} done
+            {apps.done > APPLICATIONS_PER_WEEK ? " · beyond target" : apps.planned > apps.done ? ` · ${apps.planned - apps.done} planned` : ""}
           </span>
         </Link>
       )}

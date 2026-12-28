@@ -49,7 +49,9 @@ async function Opportunities() {
         </div>
         <ProgressBar value={Math.min(1, week.done / APPLICATIONS_PER_WEEK)} />
         <p className="mt-2 text-xs text-muted">
-          {week.done >= APPLICATIONS_PER_WEEK
+          {week.done > APPLICATIONS_PER_WEEK
+            ? `${week.done - APPLICATIONS_PER_WEEK} more than your target. That's how doors open.`
+            : week.done === APPLICATIONS_PER_WEEK
             ? "Target hit. Anything extra is a bonus."
             : week.planned >= APPLICATIONS_PER_WEEK
               ? "Both are on your plan. Show up for the blocks."
