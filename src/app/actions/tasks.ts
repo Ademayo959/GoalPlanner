@@ -4,10 +4,10 @@ import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { after } from "next/server";
 import { safe, type Result } from "@/lib/action";
-import { aiConfigured, summarizeDay, summarizeWeek } from "@/lib/ai";
+import { aiConfigured, parseDayLog, summarizeDay, summarizeWeek } from "@/lib/ai";
 import { requireAuth } from "@/lib/auth";
 import { weekday, weekStart } from "@/lib/dates";
-import { ensureDay } from "@/lib/data";
+import { ensureDay, getGoals, getTasks } from "@/lib/data";
 import { endRecovery, generatePlan, startRecovery, swapTask } from "@/lib/plan";
 import { db, must } from "@/lib/supabase";
 
@@ -167,4 +167,63 @@ export async function checkIn(date: string, note: string): Promise<Result> {
   }, "Couldn't save your check-in. Try again.");
   if (res.error) return res;
   redirect("/plan");
+}
+
+export type DayLogResult = Result & { ticked?: string[]; added?: string[]; notDone?: string[] };
+
+/**
+ * "Here's what I did today": ticks matching tasks, adds anything extra as done,
+ * keeps the rest as not done, and saves the words to the day's note.
+ */
+export async function logDay(date: string, text: string): Promise<DayLogResult> {
+  await requireAuth();
+  let out: DayLogResult = {};
+  const res = await safe(async () => {
+    checkDate(date);
+    const said = String(text ?? "").trim().slice(0, 3000);
+    if (!said) return { error: "Tell the coach what you did first." };
+    await ensureDay(date);
+    const [tasks, goals] = await Promise.all([getTasks(date), getGoals()]);
+    const log = await parseDayLog(date, said, tasks);
+    const goalIds = new Set(goals.map((g) => g.id));
+
+    if (log.done_ids.length) must(await db().from("tasks").update({ done: true }).in("id", log.done_ids));
+    // Ticked application blocks count as applied.
+    const apps = tasks.filter((t) => log.done_ids.includes(t.id) && t.opportunity_id).map((t) => t.opportunity_id!);
+    if (apps.length) {
+      must(await db().from("opportunities").update({ status: "applied", applied_at: new Date().toISOString() }).in("id", apps));
+    }
+    if (log.added.length) {
+      must(
+        await db()
+          .from("tasks")
+          .insert(
+            log.added.map((a, i) => ({
+              date,
+              title: a.title.trim().slice(0, 200),
+              goal_id: a.goal_id && goalIds.has(a.goal_id) ? a.goal_id : null,
+              duration_min: Number.isInteger(a.duration_min) && a.duration_min! >= 5 && a.duration_min! <= 480 ? a.duration_min : null,
+              source: "manual",
+              done: true,
+              reason: "Logged at check-in",
+              sort: 200 + i,
+            })),
+          ),
+      );
+    }
+
+    // Keep what was said in the day's note, so the daily summary and the coach remember it.
+    const day = must(await db().from("days").select("note").eq("date", date).single<{ note: string }>())!;
+    const note = [day.note, `What I did: ${said}`].filter(Boolean).join("\n").slice(0, 4000);
+    must(await db().from("days").update({ note }).eq("date", date));
+
+    const doneNow = new Set([...tasks.filter((t) => t.done).map((t) => t.id), ...log.done_ids]);
+    out = {
+      ticked: tasks.filter((t) => log.done_ids.includes(t.id)).map((t) => t.title),
+      added: log.added.map((a) => a.title),
+      notDone: tasks.filter((t) => !doneNow.has(t.id)).map((t) => t.title),
+    };
+    refreshAll();
+  }, "The coach couldn't read that right now (Gemini may be busy). Tick things off by hand or try again.");
+  return { ...res, ...out };
 }

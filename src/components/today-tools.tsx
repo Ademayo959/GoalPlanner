@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { useState, useTransition } from "react";
 import { ArrowRight, ArrowUp, LifeBuoy } from "lucide-react";
 import { sendChat } from "@/app/actions/me";
@@ -14,6 +15,7 @@ export function QuickChat({ name }: { name: string }) {
   const [reply, setReply] = useState<string>();
   const [error, setError] = useState<string>();
   const [pending, startTransition] = useTransition();
+  const router = useRouter();
 
   const send = () => {
     const t = input.trim();
@@ -26,6 +28,7 @@ export function QuickChat({ name }: { name: string }) {
       const res = await sendChat(t);
       setError(res.error);
       setReply(res.reply);
+      if (res.changedTasks) router.refresh();
       if (res.reply && localStorage.getItem("gh-read-aloud") === "1") speak(res.reply);
     });
   };
@@ -50,7 +53,7 @@ export function QuickChat({ name }: { name: string }) {
               send();
             }
           }}
-          placeholder={`Tell your coach anything${name ? `, ${name}` : ""}…`}
+          placeholder={`Ask your coach to change your day${name ? `, ${name}` : ""}…`}
           className="field-sizing-content max-h-40 min-h-10 flex-1 resize-none bg-transparent px-2 py-2.5 text-[15px] outline-none placeholder:text-muted"
         />
         <button

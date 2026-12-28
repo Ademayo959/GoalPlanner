@@ -49,14 +49,14 @@ export async function deleteMemory(id: string): Promise<Result> {
   }, "Couldn't delete that. Try again.");
 }
 
-export async function sendChat(message: string): Promise<{ reply?: string; error?: string }> {
+export async function sendChat(message: string): Promise<{ reply?: string; error?: string; changedTasks?: boolean }> {
   await requireAuth();
   const m = String(message ?? "").trim().slice(0, 4000);
   if (!m) return {};
   try {
-    const reply = await chat(m);
+    const { reply, changedTasks } = await chat(m);
     refresh();
-    return { reply };
+    return { reply, changedTasks };
   } catch (err) {
     console.error(err);
     return { error: friendlyError(err, "The coach didn't respond (Gemini may be busy). Try again in a minute.") };

@@ -5,23 +5,32 @@ import { db, must, rows } from "./supabase";
 import type { Opportunity } from "./types";
 
 /** Free sources with real, current listings. Links are taken from these feeds, never invented. */
-const SITES = [
-  { name: "Opportunity Desk", base: "https://opportunitydesk.org" },
-  { name: "Opportunities for Africans", base: "https://www.opportunitiesforafricans.com" },
-  { name: "Opportunities Corners", base: "https://opportunitiescorners.com" },
+const SITES: { name: string; base: string; sections: string[] }[] = [
+  { name: "Opportunity Desk", base: "https://opportunitydesk.org", sections: ["internships", "fellowships", "contests"] },
+  {
+    name: "Opportunities for Africans",
+    base: "https://www.opportunitiesforafricans.com",
+    sections: ["internships", "scholarships", "fellowships"],
+  },
+  { name: "Opportunities Corners", base: "https://opportunitiescorners.com", sections: ["internships"] },
+  { name: "Opportunities for Youth", base: "https://opportunitiesforyouth.org", sections: [] },
+  { name: "Scholars4Dev", base: "https://www.scholars4dev.com", sections: [] },
+  { name: "Scholarship Region", base: "https://www.scholarshipregion.com", sections: [] },
 ];
 type Feed = { name: string; url: string };
-/** Latest posts plus each site's internships category. */
+/** Each site's latest posts plus its internship, scholarship, fellowship and contest sections. */
 const DEFAULT_FEEDS: Feed[] = SITES.flatMap((site) => [
   { name: site.name, url: `${site.base}/feed/` },
-  { name: site.name, url: `${site.base}/category/internships/feed/` },
+  ...site.sections.map((sec) => ({ name: site.name, url: `${site.base}/category/${sec}/feed/` })),
 ]);
-/** The same sites' search, for when you ask for something specific. */
+/** Every site's search, for when you ask for something specific. */
 const searchFeeds = (query: string): Feed[] =>
   SITES.map((site) => ({ name: site.name, url: `${site.base}/?s=${encodeURIComponent(query)}&feed=rss2` }));
-const devpostUrl = (query?: string) =>
-  "https://devpost.com/api/hackathons?status[]=upcoming&status[]=open&open_to[]=public&order_by=deadline" +
-  (query ? `&search=${encodeURIComponent(query)}` : "&challenge_type[]=online");
+const devpostUrl = (query: string | undefined, page: number) =>
+  `https://devpost.com/api/hackathons?status[]=upcoming&status[]=open&open_to[]=public&order_by=deadline&page=${page}` +
+  (query ? `&search=${encodeURIComponent(query)}` : "");
+/** Job board with a free API; filtered to internships and student roles. */
+const ARBEITNOW = "https://www.arbeitnow.com/api/job-board-api";
 
 const UA = "Mozilla/5.0 (compatible; GoalHelper/1.0; personal opportunity tracker)";
 
@@ -87,15 +96,22 @@ async function fromRss(feed: Feed): Promise<OpportunityCandidate[]> {
 }
 
 async function fromDevpost(query?: string): Promise<OpportunityCandidate[]> {
-  const data = JSON.parse(await getText(devpostUrl(query))) as {
-    hackathons?: {
-      title: string;
-      url: string;
-      submission_period_dates?: string;
-      prize_amount?: string;
-      themes?: { name: string }[];
-      time_left_to_submission?: string;
-    }[];
+  const pages = await Promise.all([1, 2].map((page) => getText(devpostUrl(query, page)).catch(() => "{}")));
+  const data = {
+    hackathons: pages.flatMap(
+      (p) =>
+        (JSON.parse(p) as {
+          hackathons?: {
+            title: string;
+            url: string;
+            submission_period_dates?: string;
+            prize_amount?: string;
+            themes?: { name: string }[];
+            time_left_to_submission?: string;
+            displayed_location?: { location?: string };
+          }[];
+        }).hackathons ?? [],
+    ),
   };
   return (data.hackathons ?? []).flatMap((h) => {
     const url = safeUrl(h.url);
@@ -107,11 +123,36 @@ async function fromDevpost(query?: string): Promise<OpportunityCandidate[]> {
         title: h.title,
         url,
         // "Nov 11, 2026 - Jan 11, 2027": the end date is the submission deadline.
-        text: `Hackathon. Deadline: ${(h.submission_period_dates ?? "").split(" - ").at(-1)}. ${h.time_left_to_submission ?? ""}. Prizes: ${prize}. Themes: ${themes}.`,
+        text: `Hackathon (${h.displayed_location?.location ?? "online"}). Deadline: ${(h.submission_period_dates ?? "").split(" - ").at(-1)}. ${h.time_left_to_submission ?? ""}. Prizes: ${prize}. Themes: ${themes}.`,
         source: "Devpost",
       },
     ];
   });
+}
+
+const STUDENT_ROLE = /\b(intern(ship)?s?|werkstudent|working student|trainee|graduate program|student)\b/i;
+const TECH_ROLE = /software|developer|engineer|backend|frontend|full.?stack|data|machine learning|\bai\b|it\b|web|mobile|devops|cloud|security/i;
+
+async function fromArbeitnow(query?: string): Promise<OpportunityCandidate[]> {
+  const data = JSON.parse(await getText(ARBEITNOW)) as {
+    data?: { title: string; url: string; company_name: string; location: string; remote: boolean; tags?: string[]; description?: string }[];
+  };
+  const q = query?.toLowerCase();
+  return (data.data ?? [])
+    .filter((j) => STUDENT_ROLE.test(j.title) && TECH_ROLE.test(`${j.title} ${(j.tags ?? []).join(" ")}`))
+    .filter((j) => !q || `${j.title} ${j.company_name} ${j.location}`.toLowerCase().includes(q.split(" ")[0]))
+    .flatMap((j) => {
+      const url = safeUrl(j.url);
+      if (!url) return [];
+      return [
+        {
+          title: `${j.title} at ${j.company_name}`,
+          url,
+          text: `Internship/student role. ${j.remote ? "Remote" : j.location}. ${decode(j.description ?? "").slice(0, 250)}`,
+          source: "Arbeitnow",
+        },
+      ];
+    });
 }
 
 export async function getOpenOpportunities(): Promise<Opportunity[]> {
@@ -149,7 +190,7 @@ export async function findOpportunities(query?: string) {
   if (!aiConfigured()) throw new Error("GEMINI_API_KEY is not set");
   const q = query?.trim().slice(0, 100) || undefined;
   const feeds = q ? searchFeeds(q) : DEFAULT_FEEDS;
-  const results = await Promise.allSettled([...feeds.map(fromRss), fromDevpost(q)]);
+  const results = await Promise.allSettled([...feeds.map(fromRss), fromDevpost(q), fromArbeitnow(q)]);
   results.forEach((r) => r.status === "rejected" && console.error("Opportunity source failed", r.reason));
   const all = results.flatMap((r) => (r.status === "fulfilled" ? r.value : []));
   if (!all.length) throw new Error("Couldn't reach any opportunity sources");
@@ -170,7 +211,14 @@ export async function findOpportunities(query?: string) {
   if (!fresh.length) return 0;
 
   const today = todayStr();
-  const candidates = fresh.slice(0, 45);
+  // Round-robin across sources so no single feed crowds out the rest.
+  const bySource = new Map<string, OpportunityCandidate[]>();
+  for (const c of fresh) bySource.set(c.source, [...(bySource.get(c.source) ?? []), c]);
+  const mixed: OpportunityCandidate[] = [];
+  for (let i = 0; mixed.length < fresh.length; i++) {
+    for (const list of bySource.values()) if (list[i]) mixed.push(list[i]);
+  }
+  const candidates = mixed.slice(0, 70);
   const picks = await pickOpportunities(candidates, today, q);
   // Deadline: from the feed text, else from the listing page itself, else whatever the coach read.
   const deadlines = await Promise.all(

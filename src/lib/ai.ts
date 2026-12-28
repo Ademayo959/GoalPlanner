@@ -1,9 +1,9 @@
 import "server-only";
 import { GoogleGenAI, type Content, type FunctionDeclaration } from "@google/genai";
-import { addDays, formatDate, todayStr } from "./dates";
+import { addDays, formatDate, nowTime, todayStr } from "./dates";
 import { buildContext } from "./memory";
 import { db, must } from "./supabase";
-import { ensureDay, getRecentChat } from "./data";
+import { ensureDay, getRecentChat, getTasks } from "./data";
 
 const MODEL = process.env.GEMINI_MODEL || "gemini-3.8-flash";
 /** Lighter model, used first for quick structured jobs (plans, swaps, verses) and as the fallback for chat. */
@@ -312,12 +312,12 @@ export async function pickOpportunities(
   query?: string,
 ): Promise<OpportunityPick[]> {
   const context = await buildContext();
-  const list = candidates.map((c, i) => `${i}. [${c.source}] ${c.title}\n   ${c.text.slice(0, 350)}`).join("\n");
+  const list = candidates.map((c, i) => `${i}. [${c.source}] ${c.title}\n   ${c.text.slice(0, 260)}`).join("\n");
   const parsed = await askJson<{ picks?: OpportunityPick[] }>(
     `${context}
 
 ## TASK
-Today is ${today}. Below are real opportunity listings. Pick up to 8 that I can apply to as a 300-level
+Today is ${today}. Below are real opportunity listings. Pick up to 12 that I can apply to as a 300-level
 Nigerian Software Engineering undergraduate: tech and software internships (local, remote or abroad), undergraduate scholarships and exchanges, fellowships,
 tech/leadership programmes, conferences with funding, and hackathons I can enter online or in Nigeria.
 Don't self-eliminate for me: include stretches and things I'd be nervous to apply for.
@@ -352,7 +352,64 @@ the listing says one (else null), "summary" (one plain sentence on what it is an
       required: ["picks"],
     },
   );
-  return (parsed.picks ?? []).filter((p) => Number.isInteger(p.n) && p.n >= 0 && p.n < candidates.length).slice(0, 8);
+  return (parsed.picks ?? []).filter((p) => Number.isInteger(p.n) && p.n >= 0 && p.n < candidates.length).slice(0, 12);
+}
+
+// ---------- End-of-day log ----------
+
+export type DayLog = {
+  done_ids: string[];
+  added: { title: string; duration_min: number | null; goal_id: string | null }[];
+};
+
+/** Reads what I said I did and matches it to the day's tasks. */
+export async function parseDayLog(
+  date: string,
+  text: string,
+  tasks: { id: string; title: string; done: boolean }[],
+): Promise<DayLog> {
+  const context = await buildContext();
+  const parsed = await askJson<Partial<DayLog>>(
+    `${context}
+
+## TASK
+It's the end of ${formatDate(date)} (${date}). Here's what I said I did today, in my own words:
+"""${text}"""
+
+My task list for the day:
+${tasks.map((t) => `- [task_id:${t.id}] [${t.done ? "x" : " "}] ${t.title}`).join("\n") || "(empty)"}
+
+Return:
+- "done_ids": ids of tasks on the list that I clearly said I did (only ones not already ticked). If unsure, leave it out.
+- "added": things I said I did that aren't on the list, e.g. something came up and I had to read. Short title like
+  "Read for the OS test (1 hr)", duration_min if I said how long (else null), and goal_id from the goal lists if it
+  clearly fits one (else null). Add every separate activity I mention, even small or unplanned ones like helping
+  a friend, as its own item. Don't add things I only planned or wanted to do, and don't add things already on the list.`,
+    {
+      type: "object",
+      properties: {
+        done_ids: { type: "array", items: { type: "string" } },
+        added: {
+          type: "array",
+          items: {
+            type: "object",
+            properties: {
+              title: { type: "string" },
+              duration_min: { type: ["integer", "null"] },
+              goal_id: { type: ["string", "null"] },
+            },
+            required: ["title", "duration_min", "goal_id"],
+          },
+        },
+      },
+      required: ["done_ids", "added"],
+    },
+  );
+  const ids = new Set(tasks.filter((t) => !t.done).map((t) => t.id));
+  return {
+    done_ids: (parsed.done_ids ?? []).filter((id) => ids.has(id)),
+    added: (parsed.added ?? []).filter((a) => a.title?.trim()).slice(0, 10),
+  };
 }
 
 // ---------- LinkedIn ----------
@@ -534,20 +591,61 @@ const tools: FunctionDeclaration[] = [
   },
   {
     name: "add_task",
-    description: "Add a task to my list for today or tomorrow when I ask you to.",
+    description:
+      "Add a task to my list. Use for planning (done=false) or for logging something I already did that wasn't on the list (done=true).",
     parametersJsonSchema: {
       type: "object",
       properties: {
-        day: { type: "string", enum: ["today", "tomorrow"] },
+        day: { type: "string", description: "today, tomorrow, yesterday, or YYYY-MM-DD" },
         title: { type: "string" },
         goal_id: { type: ["string", "null"], description: "Id of the related goal, or null." },
-        start_time: { type: ["string", "null"], description: "24h HH:MM if I gave a time, else null." },
+        start_time: { type: ["string", "null"], description: "24h HH:MM if known, else null." },
         duration_min: { type: ["integer", "null"], description: "Minutes, if known." },
+        done: { type: "boolean", description: "true if I've already done it." },
       },
       required: ["day", "title"],
     },
   },
+  {
+    name: "update_task",
+    description:
+      "Change one of my existing tasks (use a task id from TODAY'S TASKS or TOMORROW'S TASKS): rename it, move its time, change how long, tick it done or untick it.",
+    parametersJsonSchema: {
+      type: "object",
+      properties: {
+        task_id: { type: "string" },
+        title: { type: ["string", "null"] },
+        start_time: { type: ["string", "null"], description: "24h HH:MM, or null to leave unchanged." },
+        duration_min: { type: ["integer", "null"] },
+        done: { type: ["boolean", "null"], description: "true = done, false = not done, null = unchanged." },
+        clear_time: { type: "boolean", description: "true to remove the start time (any time of day)." },
+      },
+      required: ["task_id"],
+    },
+  },
+  {
+    name: "remove_task",
+    description: "Remove a task from my list when I ask you to (use its task id).",
+    parametersJsonSchema: {
+      type: "object",
+      properties: { task_id: { type: "string" } },
+      required: ["task_id"],
+    },
+  },
 ];
+
+/** "today" | "tomorrow" | "yesterday" | "YYYY-MM-DD" (within a week either way) -> date. */
+function resolveDay(day: string) {
+  const today = todayStr();
+  if (day === "today") return today;
+  if (day === "tomorrow") return addDays(today, 1);
+  if (day === "yesterday") return addDays(today, -1);
+  if (/^\d{4}-\d{2}-\d{2}$/.test(day) && day >= addDays(today, -7) && day <= addDays(today, 14)) return day;
+  return null;
+}
+
+/** Set when a chat tool changed tasks, so the caller knows to refresh the page. */
+let changed = false;
 
 async function runTool(name: string, args: Record<string, unknown>) {
   if (name === "save_memory") {
@@ -576,7 +674,8 @@ async function runTool(name: string, args: Record<string, unknown>) {
     return { ok: true, goal_id: (goal as { id: string }).id };
   }
   if (name === "add_task") {
-    const date = args.day === "tomorrow" ? addDays(todayStr(), 1) : todayStr();
+    const date = resolveDay(String(args.day ?? "today"));
+    if (!date) return { ok: false, error: "unknown day" };
     const title = String(args.title ?? "").trim().slice(0, 200);
     if (!title) return { ok: false };
     await ensureDay(date);
@@ -585,20 +684,74 @@ async function runTool(name: string, args: Record<string, unknown>) {
       start_time: typeof args.start_time === "string" ? args.start_time : null,
       duration_min: typeof args.duration_min === "number" ? args.duration_min : null,
     });
-    const row = { date, title, source: "manual", sort: 100, ...timing };
-    const { error } = await db().from("tasks").insert({ ...row, goal_id });
-    if (error) {
-      // Most likely an invalid goal id from the model. Retry without it.
-      must(await db().from("tasks").insert(row));
+    const row = { date, title, source: "manual", sort: 100, done: args.done === true, ...timing };
+    const first = await db().from("tasks").insert({ ...row, goal_id }).select("id").single();
+    // Most likely an invalid goal id from the model. Retry without it.
+    const res = first.error ? await db().from("tasks").insert(row).select("id").single() : first;
+    const created = must(res) as { id: string };
+    changed = true;
+    return { ok: true, date, task_id: created.id };
+  }
+  if (name === "update_task" || name === "remove_task") {
+    const id = String(args.task_id ?? "");
+    if (!/^[0-9a-f-]{36}$/i.test(id)) return { ok: false, error: "invalid task id" };
+    const task = must(await db().from("tasks").select("id, opportunity_id, done").eq("id", id).maybeSingle()) as
+      | { id: string; opportunity_id: string | null; done: boolean }
+      | null;
+    if (!task) return { ok: false, error: "task not found" };
+    if (name === "remove_task") {
+      must(await db().from("tasks").delete().eq("id", id));
+      if (task.opportunity_id && !task.done) {
+        must(await db().from("opportunities").update({ status: "new" }).eq("id", task.opportunity_id).eq("status", "scheduled"));
+      }
+      changed = true;
+      return { ok: true };
     }
-    return { ok: true, date };
+    const patch: Record<string, unknown> = {};
+    const title = typeof args.title === "string" ? args.title.trim().slice(0, 200) : "";
+    if (title) patch.title = title;
+    const timing = cleanTiming({
+      start_time: typeof args.start_time === "string" ? args.start_time : null,
+      duration_min: typeof args.duration_min === "number" ? args.duration_min : null,
+    });
+    if (timing.start_time) patch.start_time = timing.start_time;
+    if (args.clear_time === true) patch.start_time = null;
+    if (timing.duration_min) patch.duration_min = timing.duration_min;
+    if (typeof args.done === "boolean") patch.done = args.done;
+    if (!Object.keys(patch).length) return { ok: false, error: "nothing to change" };
+    must(await db().from("tasks").update(patch).eq("id", id));
+    if (typeof args.done === "boolean" && task.opportunity_id) {
+      must(
+        await db()
+          .from("opportunities")
+          .update(args.done ? { status: "applied", applied_at: new Date().toISOString() } : { status: "scheduled", applied_at: null })
+          .eq("id", task.opportunity_id),
+      );
+    }
+    changed = true;
+    return { ok: true };
   }
   return { ok: false, error: "unknown tool" };
 }
 
 /** Sends a message, lets Gemini call tools, stores both sides, returns the reply. */
 export async function chat(message: string) {
-  const [context, history] = await Promise.all([buildContext(), getRecentChat(30)]);
+  changed = false;
+  const today = todayStr();
+  const [context, history, todayTasks, tomorrowTasks] = await Promise.all([
+    buildContext(),
+    getRecentChat(30),
+    getTasks(today),
+    getTasks(addDays(today, 1)),
+  ]);
+  const taskList = (list: Awaited<ReturnType<typeof getTasks>>) =>
+    list
+      .map(
+        (t) =>
+          `- [task_id:${t.id}] [${t.done ? "x" : " "}] ${t.start_time ? t.start_time.slice(0, 5) + " " : ""}${t.title}` +
+          (t.duration_min ? ` (${t.duration_min} min)` : ""),
+      )
+      .join("\n") || "(none)";
 
   const contents: Content[] = history.map((m) => ({ role: m.role, parts: [{ text: m.content }] }));
   contents.push({ role: "user", parts: [{ text: message }] });
@@ -606,6 +759,17 @@ export async function chat(message: string) {
   const systemInstruction = `${PERSONA}
 
 Below is everything you remember about me. Use it. If I tell you something lasting about myself, call save_memory.
+
+You can edit my task lists directly with add_task, update_task and remove_task. When I ask you to change my day
+("move LeetCode to 6pm", "drop the LinkedIn post", "add 30 min reading at 9"), just do it, then confirm in one line.
+When I tell you what I did, tick off the matching tasks and add anything that wasn't on the list as done.
+Don't overload the day when adding things. Current time: ${nowTime()}.
+
+## TODAY'S TASKS (${today})
+${taskList(todayTasks)}
+
+## TOMORROW'S TASKS (${addDays(today, 1)})
+${taskList(tomorrowTasks)}
 
 ${context}`;
 
@@ -637,5 +801,5 @@ ${context}`;
       { role: "model", content: reply },
     ]),
   );
-  return reply;
+  return { reply, changedTasks: changed };
 }
