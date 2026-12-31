@@ -79,9 +79,15 @@ export async function carryOver(date: string) {
   const from = addDays(date, -1);
   const prev = await getDay(from);
   if (prev?.day_mode === "recovery") return 0; // a wild day's leftovers were cleared on purpose
-  const leftovers = (await getTasks(from)).filter(
-    (t) => !t.done && !t.habit_id && !t.carried_to && !REST_RE.test(t.title),
-  );
+  // Skip habits (they come back by themselves, even when added by hand) and anything already on the new day.
+  const [prevTasks, target, habits] = await Promise.all([getTasks(from), getTasks(date), getHabits()]);
+  const norm = (t: string) => t.toLowerCase().replace(/\(.*?\)/g, "").replace(/[^a-z0-9]+/g, " ").trim();
+  const skip = new Set([...target.map((t) => norm(t.title)), ...habits.filter((h) => h.active).map((h) => norm(h.title))]);
+  const candidates = prevTasks.filter((t) => !t.done && !t.carried_to);
+  const leftovers = candidates.filter((t) => !t.habit_id && !REST_RE.test(t.title) && !skip.has(norm(t.title)));
+  // Mark the rest as handled too, so they aren't checked again on every page load.
+  const handled = candidates.filter((t) => !leftovers.includes(t)).map((t) => t.id);
+  if (handled.length) must(await db().from("tasks").update({ carried_to: date }).in("id", handled));
   if (!leftovers.length) return 0;
   await ensureDay(date);
   must(

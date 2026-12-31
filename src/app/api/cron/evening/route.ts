@@ -2,8 +2,7 @@ import { aiConfigured, summarizeDay } from "@/lib/ai";
 import { addDays, todayStr } from "@/lib/dates";
 import { getDay, getTasks } from "@/lib/data";
 import { carryOver, generatePlan } from "@/lib/plan";
-import { fillMissingDeadlines, topUpOpportunities } from "@/lib/opportunities";
-import { sendPush } from "@/lib/push";
+import { fillMissingDeadlines, importSheet, topUpOpportunities } from "@/lib/opportunities";
 import { getDailyVerse } from "@/lib/verse";
 
 export const maxDuration = 60;
@@ -13,7 +12,7 @@ export const maxDuration = 60;
  * 1. Fills in yesterday's summary if you never checked in.
  * 2. Tops up the opportunity queue (so the planner has applications to schedule).
  * 3. Drafts tomorrow's plan and picks tomorrow's verse.
- * 4. Sends the check-in notification.
+ * (Check-in reminders are sent by /api/cron/tick.)
  */
 export async function GET(request: Request) {
   const secret = process.env.CRON_SECRET;
@@ -41,6 +40,8 @@ export async function GET(request: Request) {
 
   if (aiConfigured()) {
     try {
+      const fromSheet = await importSheet().catch(() => 0);
+      if (fromSheet) log.push(`added ${fromSheet} from the community tracker`);
       const added = await topUpOpportunities();
       if (added) log.push(`found ${added} opportunities`);
       const dated = await fillMissingDeadlines();
@@ -77,17 +78,6 @@ export async function GET(request: Request) {
     log.push("verse failed");
   }
 
-  let sent = 0;
-  try {
-    sent = await sendPush({
-      title: "Time to check in",
-      body: "Tick off what you did today, then review tomorrow's plan.",
-      url: "/checkin",
-    });
-  } catch (err) {
-    console.error(err);
-    log.push("push failed");
-  }
-
-  return Response.json({ ok: true, today, sent, log });
+  // The check-in reminder itself is sent by the 10-minute scheduler (/api/cron/tick) at 21:30 and 22:30.
+  return Response.json({ ok: true, today, log });
 }

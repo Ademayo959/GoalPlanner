@@ -40,3 +40,6 @@ yarn-error.log*
 # typescript
 *.tsbuildinfo
 next-env.d.ts
+
+# filled-in scheduler SQL (contains CRON_SECRET)
+supabase/cron.local.sql

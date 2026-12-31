@@ -26,6 +26,9 @@ function randomMinutes(count: number) {
   return [10 * 60, 16 * 60].slice(0, count);
 }
 
+/** Check-in reminders (your timezone). The second only goes out if you still haven't checked in. */
+const CHECKIN_TIMES = ["21:30", "22:30"];
+
 const hhmm = (mins: number) => `${String(Math.floor(mins / 60)).padStart(2, "0")}:${String(mins % 60).padStart(2, "0")}`;
 
 type Row = {
@@ -63,6 +66,17 @@ export async function ensureSchedule(date: string) {
       }),
     );
   }
+
+  CHECKIN_TIMES.forEach((time, i) =>
+    planned.push({
+      ref: `${date}:checkin:${i + 1}`,
+      date,
+      // Stored under "motivation" so no database change is needed; the ref tells them apart.
+      kind: "motivation",
+      habit_id: null,
+      send_at: zonedTime(date, time).toISOString(),
+    }),
+  );
 
   if (planned.length) {
     must(await db().from("scheduled_pushes").upsert(planned, { onConflict: "ref", ignoreDuplicates: true }));
@@ -164,6 +178,21 @@ async function sendOne(row: Row, now: number, habits: Map<string, Habit>): Promi
       } else {
         await sendPush({ title: task.title, body: `Now: ${when}. Small steps count.`, url: "/" });
       }
+    } else if (row.ref.includes(":checkin:")) {
+      if (day?.checked_in_at) {
+        await mark("skipped");
+        return `${row.ref}: already checked in`;
+      }
+      const tasks = await getTasks(row.date);
+      const left = tasks.filter((t) => !t.done).length;
+      const first = row.ref.endsWith(":1");
+      await sendPush({
+        title: first ? "Time to check in" : "Still time to check in",
+        body: tasks.length
+          ? `${tasks.length - left}/${tasks.length} done. Tell your coach what you did, then look at tomorrow.`
+          : "Tell your coach what you did today, even if it wasn't on the list.",
+        url: "/checkin",
+      });
     } else {
       await sendPush({ title: "Keep going", body: await motivationMessage(), url: "/" });
     }

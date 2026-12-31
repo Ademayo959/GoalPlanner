@@ -1,8 +1,8 @@
 "use client";
 
 import { useState, useTransition } from "react";
-import { Check, Copy, ExternalLink, PenLine, Send, Trash2, UserPlus, Wand2 } from "lucide-react";
-import { createDraft, deleteDraft, markShared, reviseDraft, saveDraft } from "@/app/actions/linkedin";
+import { CheckCircle2, Copy, ExternalLink, PenLine, Send, Trash2, UserPlus, Wand2 } from "lucide-react";
+import { createDraft, deleteDraft, markShared, markUnposted, reviseDraft, saveDraft } from "@/app/actions/linkedin";
 import { MicButton } from "@/components/voice";
 import type { Draft } from "@/lib/types";
 
@@ -13,12 +13,28 @@ const TOPICS = ["Shipped a project", "Got an opportunity", "Learned something", 
 const CONNECT_LIMIT = 300;
 const CONNECT_SAFE = 200;
 
-export function Studio({ record, drafts }: { record: RecordItem[]; drafts: Draft[] }) {
+export type PostStats = { week: number; month: number; total: number; connectWeek: number };
+
+export function Studio({ record, drafts, stats }: { record: RecordItem[]; drafts: Draft[]; stats: PostStats }) {
   const [mode, setMode] = useState<"post" | "connect">("post");
   const [active, setActive] = useState<Draft | null>(null);
 
   return (
     <>
+      <div className="mb-5 grid grid-cols-4 gap-2">
+        {[
+          ["This week", stats.week],
+          ["This month", stats.month],
+          ["All time", stats.total],
+          ["Notes this week", stats.connectWeek],
+        ].map(([label, n]) => (
+          <div key={label} className="card px-3 py-2.5">
+            <p className="text-[11px] text-muted">{label}</p>
+            <p className="text-xl font-semibold tabular-nums tracking-tight">{n}</p>
+          </div>
+        ))}
+      </div>
+
       <div className="mb-5 grid grid-cols-2 gap-1 rounded-xl bg-surface-2 p-1">
         {(["post", "connect"] as const).map((m) => (
           <button
@@ -59,7 +75,9 @@ export function Studio({ record, drafts }: { record: RecordItem[]; drafts: Draft
                 >
                   <p className="mb-1 flex items-center justify-between gap-2 text-xs text-muted">
                     <span className="truncate">{d.topic}</span>
-                    <span className={d.status === "shared" ? "text-accent" : ""}>{d.status === "shared" ? "Shared" : "Draft"}</span>
+                    <span className={d.status === "shared" ? "text-accent" : ""}>
+                      {d.status === "shared" ? (d.kind === "post" ? "Posted" : "Sent") : "Draft"}
+                    </span>
                   </p>
                   <p className="line-clamp-2 text-sm">{d.content}</p>
                 </button>
@@ -255,11 +273,21 @@ function Editor({ draft, onClose }: { draft: Draft; onClose: () => void }) {
     }
   };
 
-  const recordShare = () =>
+  const markPosted = () =>
     startTransition(async () => {
+      setError(undefined);
       const res = await markShared(draft.id, text);
-      setShared(true);
       if (res.error) setError(res.error);
+      else {
+        setShared(true);
+        setStatus(isConnect ? "Marked as sent." : "Marked as posted. That's one more rep.");
+      }
+    });
+  const unmark = () =>
+    startTransition(async () => {
+      const res = await markUnposted(draft.id);
+      if (res.error) setError(res.error);
+      else setShared(false);
     });
 
   const sharePost = async () => {
@@ -268,16 +296,16 @@ function Editor({ draft, onClose }: { draft: Draft; onClose: () => void }) {
     if (navigator.share) {
       try {
         await navigator.share({ text });
-        setStatus(copied ? "Opened. If the text didn't come through, paste it, it's copied." : "Opened.");
-        recordShare();
+        setStatus(
+          `${copied ? "Opened. If the text didn't come through, paste it, it's copied." : "Opened."} Once it's live, tap Mark as posted.`,
+        );
         return;
       } catch (err) {
         if ((err as Error).name === "AbortError") return; // closed the share sheet
       }
     }
     window.open(`https://www.linkedin.com/feed/?shareActive=true&text=${encodeURIComponent(text)}`, "_blank", "noopener,noreferrer");
-    setStatus("Opened LinkedIn. The text is also copied in case you need to paste it.");
-    recordShare();
+    setStatus("Opened LinkedIn. The text is also copied. Once it's live, tap Mark as posted.");
   };
 
   const connect = async () => {
@@ -289,10 +317,9 @@ function Editor({ draft, onClose }: { draft: Draft; onClose: () => void }) {
     window.open(url, "_blank", "noopener,noreferrer");
     setStatus(
       copied
-        ? "Note copied. On their profile tap Connect, then Add a note, then paste."
+        ? "Note copied. On their profile tap Connect, then Add a note, then paste. Then tap Mark as sent."
         : "Couldn't copy automatically. Long-press the note above to copy it.",
     );
-    recordShare();
   };
 
   const count = text.length;
@@ -374,6 +401,21 @@ function Editor({ draft, onClose }: { draft: Draft; onClose: () => void }) {
         </button>
       </div>
 
+      {shared ? (
+        <div className="flex items-center justify-between rounded-2xl border border-accent/30 bg-accent-soft px-4 py-3 text-sm">
+          <span className="flex items-center gap-2 font-medium">
+            <CheckCircle2 size={17} className="text-accent" /> {isConnect ? "Sent" : "Posted"}
+          </span>
+          <button className="text-muted hover:text-fg" onClick={unmark} disabled={pending}>
+            Undo
+          </button>
+        </div>
+      ) : (
+        <button className="btn-ghost w-full py-3" onClick={markPosted} disabled={pending || !text.trim()}>
+          <CheckCircle2 size={16} /> {isConnect ? "Mark as sent" : "Mark as posted"}
+        </button>
+      )}
+
       <div className="flex items-center justify-between pt-2 text-sm">
         <button
           className="text-muted hover:text-fg"
@@ -387,11 +429,6 @@ function Editor({ draft, onClose }: { draft: Draft; onClose: () => void }) {
           ← Back
         </button>
         <span className="flex items-center gap-3">
-          {shared && (
-            <span className="flex items-center gap-1 text-accent">
-              <Check size={14} /> Shared
-            </span>
-          )}
           <button
             className="flex items-center gap-1 text-muted hover:text-danger"
             onClick={() => {

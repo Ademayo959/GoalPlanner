@@ -5,6 +5,7 @@ import { getGoals } from "@/lib/data";
 import { getAllOpportunities } from "@/lib/opportunities";
 import { db, rows } from "@/lib/supabase";
 import type { Draft } from "@/lib/types";
+import { todayStr, weekStart, zonedTime } from "@/lib/dates";
 import { Studio } from "./studio";
 
 export default function LinkedInPage() {
@@ -45,5 +46,23 @@ async function LinkedIn() {
       .map((o) => ({ id: `opp:${o.id}`, label: `Applied: ${o.title}`, text: `${o.title}. ${o.summary}` })),
   ];
 
-  return <Studio record={record} drafts={drafts} />;
+  // Posting stats, counted from "Mark as posted".
+  const today = todayStr();
+  const weekFrom = zonedTime(weekStart(today), "00:00").getTime();
+  const monthFrom = zonedTime(`${today.slice(0, 7)}-01`, "00:00").getTime();
+  const posted = await db()
+    .from("drafts")
+    .select("kind, shared_at")
+    .eq("status", "shared")
+    .then((r) => (r.error ? [] : rows<{ kind: string; shared_at: string }>(r)));
+  const at = (d: { shared_at: string }) => Date.parse(d.shared_at);
+  const posts = posted.filter((d) => d.kind === "post");
+  const stats = {
+    week: posts.filter((d) => at(d) >= weekFrom).length,
+    month: posts.filter((d) => at(d) >= monthFrom).length,
+    total: posts.length,
+    connectWeek: posted.filter((d) => d.kind === "connect" && at(d) >= weekFrom).length,
+  };
+
+  return <Studio record={record} drafts={drafts} stats={stats} />;
 }

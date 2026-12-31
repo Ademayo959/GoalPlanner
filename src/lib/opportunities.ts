@@ -170,6 +170,125 @@ export async function getAllOpportunities(): Promise<Opportunity[]> {
   return rows(await db().from("opportunities").select("*").order("created_at", { ascending: false }).limit(300));
 }
 
+// ---------- Community opportunities tracker (Google Sheet) ----------
+
+const SHEET_ID = process.env.OPPORTUNITY_SHEET_ID || "1qVU4Kj6ARd_QiFxU2sOAe7QwPxAwm6okqzeOnfUfNcc";
+const SHEET_CSV = `https://docs.google.com/spreadsheets/d/${SHEET_ID}/gviz/tq?tqx=out:csv&sheet=Opportunities`;
+
+/** Minimal CSV parser (quoted fields, commas and newlines inside quotes). */
+function parseCsv(text: string) {
+  const out: string[][] = [];
+  let row: string[] = [];
+  let field = "";
+  let quoted = false;
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (quoted) {
+      if (c === '"' && text[i + 1] === '"') {
+        field += '"';
+        i++;
+      } else if (c === '"') quoted = false;
+      else field += c;
+    } else if (c === '"') quoted = true;
+    else if (c === ",") {
+      row.push(field);
+      field = "";
+    } else if (c === "\n" || c === "\r") {
+      if (c === "\r" && text[i + 1] === "\n") i++;
+      row.push(field);
+      out.push(row);
+      row = [];
+      field = "";
+    } else field += c;
+  }
+  if (field || row.length) {
+    row.push(field);
+    out.push(row);
+  }
+  return out;
+}
+
+/** "06 Jan 2027" -> "2027-01-06" */
+function sheetDate(v: string) {
+  const m = v.trim().match(/^(\d{1,2})\s+([A-Za-z]{3,9})\s+(\d{4})$/);
+  if (!m) return null;
+  const mi = MONTHS.findIndex((name) => name.startsWith(m[2].toLowerCase().slice(0, 3)));
+  return mi < 0 ? null : `${m[3]}-${String(mi + 1).padStart(2, "0")}-${m[1].padStart(2, "0")}`;
+}
+
+const SHEET_KIND: Record<string, string> = {
+  Hackathon: "hackathon",
+  Competition: "competition",
+  Grant: "grant",
+  "Call for proposals": "grant",
+  Accelerator: "programme",
+  "Travel grant": "conference",
+  Scholarship: "scholarship",
+};
+
+/**
+ * Adds everything from the community tracker that's still open and that a Nigerian student could apply for.
+ * The sheet is already curated, so it goes straight into the queue without the coach filtering it.
+ */
+export async function importSheet() {
+  const rowsCsv = parseCsv(await getText(SHEET_CSV));
+  const [header, ...data] = rowsCsv;
+  if (!header) return 0;
+  const col = (name: string) => header.findIndex((h) => h.trim().toLowerCase() === name.toLowerCase());
+  const idx = {
+    name: col("Opportunity name"),
+    sector: col("Sector"),
+    type: col("Type"),
+    org: col("Organiser"),
+    who: col("Who can apply"),
+    nigeria: col("Nigeria eligible?"),
+    students: col("For students?"),
+    prize: col("Funding or prize"),
+    deadline: col("Deadline"),
+    status: col("Status"),
+    link: col("Link"),
+  };
+  if (idx.name < 0 || idx.link < 0) throw new Error("Opportunity sheet layout changed");
+
+  const today = todayStr();
+  const get = (r: string[], i: number) => (i >= 0 ? (r[i] ?? "").trim() : "");
+  const existing = new Set(rows<{ url: string }>(await db().from("opportunities").select("url")).map((o) => o.url));
+
+  const toAdd = data.flatMap((r) => {
+    const title = get(r, idx.name);
+    const url = safeUrl(get(r, idx.link));
+    if (!title || !url || existing.has(url)) return [];
+    const deadline = sheetDate(get(r, idx.deadline));
+    if (get(r, idx.status) === "Closed" || (deadline && deadline < today)) return [];
+    if (/^no$/i.test(get(r, idx.nigeria)) || /^no$/i.test(get(r, idx.students))) return [];
+    existing.add(url);
+    const startupsOnly = /startup/i.test(get(r, idx.students));
+    const prize = get(r, idx.prize);
+    return [
+      {
+        url,
+        title: title.slice(0, 300),
+        org: get(r, idx.org).slice(0, 200),
+        kind: SHEET_KIND[get(r, idx.type)] ?? "other",
+        region: "international",
+        deadline,
+        summary: [get(r, idx.type), get(r, idx.sector), prize && `Prize/funding: ${prize}`, get(r, idx.who)]
+          .filter(Boolean)
+          .join(". ")
+          .slice(0, 500),
+        why_you: startupsOnly
+          ? "For startups. Check if VoteLive or one of your projects counts before you rule it out."
+          : get(r, idx.status) === "Check link"
+            ? "Open the link to confirm the deadline and details."
+            : "",
+        source: "Community tracker",
+      },
+    ];
+  });
+  if (toAdd.length) must(await db().from("opportunities").upsert(toAdd, { onConflict: "url", ignoreDuplicates: true }));
+  return toAdd.length;
+}
+
 /** Opens a listing page and looks for its deadline. */
 async function lookUpDeadline(url: string) {
   try {
@@ -189,6 +308,8 @@ async function lookUpDeadline(url: string) {
 export async function findOpportunities(query?: string) {
   if (!aiConfigured()) throw new Error("GEMINI_API_KEY is not set");
   const q = query?.trim().slice(0, 100) || undefined;
+  let fromSheet = 0;
+  if (!q) fromSheet = await importSheet().catch((err) => (console.error("Sheet import failed", err), 0));
   const feeds = q ? searchFeeds(q) : DEFAULT_FEEDS;
   const results = await Promise.allSettled([...feeds.map(fromRss), fromDevpost(q), fromArbeitnow(q)]);
   results.forEach((r) => r.status === "rejected" && console.error("Opportunity source failed", r.reason));
@@ -208,7 +329,7 @@ export async function findOpportunities(query?: string) {
     seen.add(c.url).add(c.title.toLowerCase());
     fresh.push(c);
   }
-  if (!fresh.length) return 0;
+  if (!fresh.length) return fromSheet;
 
   const today = todayStr();
   // Round-robin across sources so no single feed crowds out the rest.
@@ -252,7 +373,7 @@ export async function findOpportunities(query?: string) {
   if (rowsToAdd.length) {
     must(await db().from("opportunities").upsert(rowsToAdd, { onConflict: "url", ignoreDuplicates: true }));
   }
-  return rowsToAdd.length;
+  return rowsToAdd.length + fromSheet;
 }
 
 /** Finds deadlines for saved opportunities that don't have one yet. */

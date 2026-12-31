@@ -66,7 +66,7 @@ export async function saveDraft(id: string, content: string): Promise<Result> {
   }, "Couldn't save the draft.");
 }
 
-/** Marks a draft as shared. Sharing a post also ticks today's LinkedIn habit, if there is one. */
+/** Marks a draft as posted (or sent, for a connection note). A post also ticks today's LinkedIn habit, if there is one. */
 export async function markShared(id: string, content: string): Promise<Result> {
   await requireAuth();
   return safe(async () => {
@@ -84,7 +84,17 @@ export async function markShared(id: string, content: string): Promise<Result> {
       if (habitTask) must(await db().from("tasks").update({ done: true }).eq("id", habitTask.id));
     }
     revalidatePath("/", "layout");
-  }, "Shared, but couldn't record it.");
+  }, "Couldn't mark it as posted. Try again.");
+}
+
+/** Undo "Mark as posted". */
+export async function markUnposted(id: string): Promise<Result> {
+  await requireAuth();
+  return safe(async () => {
+    if (!ID_RE.test(id)) throw new Error("Invalid id");
+    must(await db().from("drafts").update({ status: "draft", shared_at: null }).eq("id", id));
+    revalidatePath("/", "layout");
+  });
 }
 
 export async function deleteDraft(id: string): Promise<Result> {
